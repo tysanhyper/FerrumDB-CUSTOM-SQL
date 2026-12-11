@@ -1,0 +1,13 @@
+[package]
+name = "ferrumdb"
+version = "0.1.0"
+edition = "2021"
+description = "A disk-backed, B+Tree-indexed SQL database engine built from scratch in Rust."
+
+[lib]
+name = "ferrumdb"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ferrumdb"
+path = "src/main.rs"

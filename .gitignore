@@ -1,0 +1,12 @@
+# Rust build artifacts
+/target/
+Cargo.lock
+
+# Local database files
+*.fdb
+*.db
+
+# Personal study notes & workspace memory (excluded from public repo)
+docs/LESSONS.md
+docs/PROGRESS_AND_GAPS.md
+ANTIGRAVITY.md
