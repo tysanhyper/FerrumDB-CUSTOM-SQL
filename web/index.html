@@ -68,15 +68,12 @@
     .brand-mark {
       width: 34px;
       height: 34px;
-      border-radius: 10px;
-      background: var(--accent-soft);
-      border: 1px solid rgba(229, 142, 77, 0.35);
+      border-radius: 7px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-hover);
       color: var(--accent);
       display: grid;
       place-items: center;
-      font-family: var(--mono);
-      font-weight: 600;
-      font-size: 14px;
     }
 
     .brand-title {
@@ -98,16 +95,44 @@
       gap: 10px;
     }
 
+    .status-readout {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text-muted);
+    }
+
+    .status-readout.synced {
+      color: var(--text-dim);
+      border-color: var(--border-hover);
+    }
+
+    .status-readout.synced .status-key {
+      color: var(--green);
+    }
+
+    .status-readout.err .status-key {
+      color: var(--red);
+    }
+
     .pill {
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 5px 12px;
-      border-radius: 9999px;
+      padding: 4px 10px;
+      border-radius: 5px;
       font-family: var(--mono);
       font-size: 11px;
       font-weight: 500;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.04em;
       text-transform: uppercase;
       border: 1px solid var(--border);
       background: var(--surface-2);
@@ -120,25 +145,6 @@
       border-color: var(--border-hover);
       color: var(--text);
       background: var(--surface-3);
-    }
-
-    .pill.synced {
-      color: var(--green);
-      background: var(--green-soft);
-      border-color: rgba(74, 222, 128, 0.25);
-    }
-
-    .pill.err {
-      color: var(--red);
-      background: var(--red-soft);
-      border-color: rgba(248, 113, 113, 0.25);
-    }
-
-    .dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 9999px;
-      background: currentColor;
     }
 
     /* Full-width Shell */
@@ -490,19 +496,77 @@
       color: var(--text-muted);
       padding: 6px 2px;
     }
+
+    /* Architecture Pipeline */
+    .arch-grid {
+      padding: 16px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    @media (max-width: 700px) {
+      .arch-grid { grid-template-columns: 1fr; }
+    }
+
+    .arch-node {
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      transition: border-color 160ms ease, background-color 160ms ease;
+    }
+
+    .arch-node.active {
+      border-color: rgba(229, 142, 77, 0.55);
+      background: rgba(229, 142, 77, 0.06);
+    }
+
+    .arch-step {
+      font-family: var(--mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .arch-node.active .arch-step {
+      color: var(--accent);
+    }
+
+    .arch-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+      margin-top: 3px;
+    }
+
+    .arch-desc {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-top: 4px;
+      line-height: 1.45;
+    }
   </style>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-mark">Fe</div>
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+          <rect x="3" y="3" width="14" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/>
+          <rect x="3" y="8.5" width="14" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M3 15.5C3 14.9477 3.44772 14.5 4 14.5H16C16.5523 14.5 17 14.9477 17 15.5V16.5C17 17.0523 16.5523 17.5 16 17.5H4C3.44772 17.5 3 17.0523 3 16.5V15.5Z" stroke="currentColor" stroke-width="1.5"/>
+        </svg>
+      </div>
       <div>
         <h1 class="brand-title">FerrumDB</h1>
         <div class="brand-sub">Custom Rust SQL Engine · 4 KB Slotted Pages · Buffer Pool · B+Tree · Hash Join</div>
       </div>
     </div>
     <div class="topbar-right">
-      <span id="status-pill" class="pill"><span class="dot"></span>SYNCING</span>
+      <span id="status-pill" class="status-readout"><span class="status-key">STATE</span> SYNCING</span>
       <a class="pill" href="https://github.com/tysanhyper/FerrumDB-CUSTOM-SQL" target="_blank" rel="noreferrer">
         GitHub
         <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -602,6 +666,45 @@ INSERT INTO orders VALUES (102, 3, 75);">
           <div class="empty-state">Initializing storage engine...</div>
         </div>
       </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-label">Architecture &amp; Active Execution Path</span>
+          <span class="panel-label" style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text-muted);">Highlights layers used by your last query</span>
+        </div>
+        <div class="arch-grid" id="arch-grid">
+          <div class="arch-node" data-layer="frontend">
+            <div class="arch-step">01 · SQL Frontend</div>
+            <div class="arch-title">Lexer &amp; Recursive Parser</div>
+            <div class="arch-desc">Tokenizes SQL text into an AST with operator precedence (AND/OR, JOIN, SHOW).</div>
+          </div>
+          <div class="arch-node" data-layer="planner">
+            <div class="arch-step">02 · Catalog &amp; Planner</div>
+            <div class="arch-title">Rule-Based Optimizer</div>
+            <div class="arch-desc">Routes PK lookups to B+Tree IndexScan or falls back to SeqScan / Catalog.</div>
+          </div>
+          <div class="arch-node" data-layer="executor">
+            <div class="arch-step">03 · Execution Engine</div>
+            <div class="arch-title">Volcano &amp; Hash Join</div>
+            <div class="arch-desc">Pull-based row iterators (next_row) and O(N+M) in-memory Hash Join.</div>
+          </div>
+          <div class="arch-node" data-layer="index">
+            <div class="arch-step">04 · Index Layer</div>
+            <div class="arch-title">Paged B+Tree Index</div>
+            <div class="arch-desc">4 KB internal/leaf nodes with linked leaves for O(log N) point &amp; range scans.</div>
+          </div>
+          <div class="arch-node" data-layer="buffer">
+            <div class="arch-step">05 · Memory Cache</div>
+            <div class="arch-title">LRU Buffer Pool</div>
+            <div class="arch-desc">64-frame RAM cache with pin_count protection and dirty-page writeback.</div>
+          </div>
+          <div class="arch-node" data-layer="storage">
+            <div class="arch-step">06 · Storage &amp; Durability</div>
+            <div class="arch-title">4 KB Slotted Pages &amp; WAL</div>
+            <div class="arch-desc">Two-way slotted page layout, FERRUMDB magic header, and checksummed WAL.</div>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 
@@ -684,7 +787,17 @@ INSERT INTO orders VALUES (102, 3, 75);">
       refreshSchema();
     }
 
+    function highlightArchitecture(plan) {
+      const active = new Set(["frontend", "planner", "executor", "buffer", "storage"]);
+      if (plan && plan.includes("IndexScan")) active.add("index");
+      if (plan && plan.includes("Catalog")) active.delete("storage");
+      document.querySelectorAll(".arch-node").forEach(node => {
+        node.classList.toggle("active", active.has(node.dataset.layer));
+      });
+    }
+
     function renderRows(res, ms) {
+      highlightArchitecture(res.plan);
       const badgeClass = res.plan.includes("IndexScan")
         ? "plan-index"
         : res.plan.includes("HashJoin")
@@ -711,6 +824,7 @@ INSERT INTO orders VALUES (102, 3, 75);">
     }
 
     function renderMessage(msg, ms) {
+      highlightArchitecture("mutation");
       document.getElementById("output").innerHTML = `
         <div class="meta-row">
           <span class="plan-badge plan-index">OK</span>
@@ -745,7 +859,7 @@ INSERT INTO orders VALUES (102, 3, 75);">
       refreshSchema();
 
       const pill = document.getElementById("status-pill");
-      pill.innerHTML = '<span class="dot"></span>SYNCED';
+      pill.innerHTML = '<span class="status-key">STATE</span> SYNCED';
       pill.classList.add("synced");
 
       document.getElementById("output").innerHTML =
@@ -816,7 +930,7 @@ INSERT INTO orders VALUES (102, 3, 75);">
 
     init().catch(err => {
       const pill = document.getElementById("status-pill");
-      pill.innerHTML = '<span class="dot"></span>OFFLINE';
+      pill.innerHTML = '<span class="status-key">STATE</span> OFFLINE';
       pill.classList.add("err");
       renderError("Failed to load engine: " + err, 0);
     });
