@@ -89,6 +89,18 @@ impl Parser {
             Some(Token::Select) => self.parse_select(),
             Some(Token::Update) => self.parse_update(),
             Some(Token::Delete) => self.parse_delete(),
+            Some(Token::Begin) => {
+                self.advance()?;
+                Ok(Statement::Begin)
+            }
+            Some(Token::Commit) => {
+                self.advance()?;
+                Ok(Statement::Commit)
+            }
+            Some(Token::Rollback) => {
+                self.advance()?;
+                Ok(Statement::Rollback)
+            }
             Some(other) => Err(DbError::Syntax(format!(
                 "Unexpected start of statement: {other:?}"
             ))),

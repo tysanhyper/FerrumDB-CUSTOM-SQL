@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::catalog::catalog::Catalog;
 use crate::catalog::schema::TableSchema;
@@ -144,22 +144,44 @@ impl RowIterator for FilterIter {
 }
 
 pub struct Database {
+    db_path: PathBuf,
     bpm: BufferPoolManager,
     catalog: Catalog,
     wal: Wal,
+    in_tx: bool,
+    tx_log: Vec<String>,
 }
 
 impl Database {
+    fn undo_path_for(db_path: &Path) -> PathBuf {
+        let mut os = db_path.as_os_str().to_os_string();
+        os.push(".undo");
+        PathBuf::from(os)
+    }
+
     /// Open or create a FerrumDB `.fdb` database file on disk, replaying any uncommitted WAL records.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path_ref = path.as_ref();
+        let undo_path = Self::undo_path_for(path_ref);
+        // If a `.undo` snapshot exists on startup, a crash occurred mid-transaction before COMMIT.
+        if undo_path.exists() {
+            std::fs::rename(&undo_path, path_ref)?;
+        }
+
         let disk = DiskManager::open(path_ref)?;
         let mut bpm = BufferPoolManager::new(DEFAULT_POOL_SIZE, disk)?;
         let catalog = Catalog::load(&mut bpm)?;
         let mut wal = Wal::open(path_ref)?;
         let pending_wal = wal.read_records()?;
 
-        let mut db = Self { bpm, catalog, wal };
+        let mut db = Self {
+            db_path: path_ref.to_path_buf(),
+            bpm,
+            catalog,
+            wal,
+            in_tx: false,
+            tx_log: Vec::new(),
+        };
         if !pending_wal.is_empty() {
             for sql in pending_wal {
                 // Replay idempotently without re-appending to WAL
@@ -183,12 +205,23 @@ impl Database {
 
     fn execute_internal(&mut self, sql: &str, log_wal: bool) -> Result<QueryOutput> {
         let stmt = Parser::parse_sql(sql)?;
-        let is_mutation = !matches!(stmt, Statement::Select { .. });
-        if log_wal && is_mutation {
-            self.wal.append(sql)?;
+        let is_dml_or_ddl = !matches!(
+            stmt,
+            Statement::Select { .. } | Statement::Begin | Statement::Commit | Statement::Rollback
+        );
+
+        if log_wal && is_dml_or_ddl {
+            if self.in_tx {
+                self.tx_log.push(sql.to_string());
+            } else {
+                self.wal.append(sql)?;
+            }
         }
 
         match stmt {
+            Statement::Begin => self.exec_begin(),
+            Statement::Commit => self.exec_commit(),
+            Statement::Rollback => self.exec_rollback(),
             Statement::CreateTable { table, columns } => self.exec_create_table(table, columns),
             Statement::Insert { table, values } => self.exec_insert(table, values),
             Statement::Select {
@@ -210,6 +243,54 @@ impl Database {
                 where_clause,
             } => self.exec_update(table, column, value, where_clause),
         }
+    }
+
+    fn exec_begin(&mut self) -> Result<QueryOutput> {
+        if self.in_tx {
+            return Err(DbError::Execution(
+                "Transaction already in progress".into(),
+            ));
+        }
+        self.flush()?;
+        let undo_path = Self::undo_path_for(&self.db_path);
+        std::fs::copy(&self.db_path, &undo_path)?;
+        self.in_tx = true;
+        self.tx_log.clear();
+        Ok(QueryOutput::Message("Transaction started.".into()))
+    }
+
+    fn exec_commit(&mut self) -> Result<QueryOutput> {
+        if !self.in_tx {
+            return Err(DbError::Execution("No active transaction".into()));
+        }
+        let entries = std::mem::take(&mut self.tx_log);
+        for sql in &entries {
+            self.wal.append(sql)?;
+        }
+        self.in_tx = false;
+        self.flush()?;
+        let undo_path = Self::undo_path_for(&self.db_path);
+        if undo_path.exists() {
+            let _ = std::fs::remove_file(undo_path);
+        }
+        Ok(QueryOutput::Message("Transaction committed.".into()))
+    }
+
+    fn exec_rollback(&mut self) -> Result<QueryOutput> {
+        if !self.in_tx {
+            return Err(DbError::Execution("No active transaction".into()));
+        }
+        self.in_tx = false;
+        self.tx_log.clear();
+        let undo_path = Self::undo_path_for(&self.db_path);
+        if undo_path.exists() {
+            std::fs::rename(&undo_path, &self.db_path)?;
+        }
+        let disk = DiskManager::open(&self.db_path)?;
+        self.bpm = BufferPoolManager::new(DEFAULT_POOL_SIZE, disk)?;
+        self.catalog = Catalog::load(&mut self.bpm)?;
+        self.wal.truncate()?;
+        Ok(QueryOutput::Message("Transaction rolled back.".into()))
     }
 
     pub fn list_tables(&self) -> Vec<&TableSchema> {
@@ -677,7 +758,9 @@ impl Database {
 
 impl Drop for Database {
     fn drop(&mut self) {
-        let _ = self.flush();
+        if !self.in_tx {
+            let _ = self.flush();
+        }
     }
 }
 

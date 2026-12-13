@@ -78,3 +78,4 @@ ferrumdb> SELECT * FROM users WHERE id = 1;
 - [x] `UPDATE` support & 10k-row `SeqScan` vs `B+Tree IndexScan` benchmark
 - [x] `INNER JOIN` (`O(N+M)` Hash Join) & `AND`/`OR` boolean expressions
 - [x] Write-Ahead Log (WAL) with FNV-1a checksums & crash recovery
+- [x] Atomic transactions (`BEGIN`, `COMMIT`, `ROLLBACK`) with undo snapshot recovery

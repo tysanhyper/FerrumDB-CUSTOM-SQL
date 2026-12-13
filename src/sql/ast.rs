@@ -84,4 +84,7 @@ pub enum Statement {
         value: Value,
         where_clause: Option<Expr>,
     },
+    Begin,
+    Commit,
+    Rollback,
 }

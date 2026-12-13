@@ -192,3 +192,60 @@ fn wal_recovers_unflushed_writes_after_simulated_crash() {
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(wal_path);
 }
+
+#[test]
+fn transactions_commit_and_rollback_atomically() {
+    let path = temp_db_path("tx");
+    let wal_path = ferrumdb::storage::wal::Wal::path_for(&path);
+
+    {
+        let mut db = Database::open(&path).unwrap();
+        db.execute("CREATE TABLE bank (id INT PRIMARY KEY, balance INT);")
+            .unwrap();
+        db.execute("INSERT INTO bank VALUES (1, 100);").unwrap();
+
+        // 1. Rollback discards uncommitted changes
+        db.execute("BEGIN;").unwrap();
+        db.execute("UPDATE bank SET balance = 999 WHERE id = 1;")
+            .unwrap();
+        db.execute("INSERT INTO bank VALUES (2, 500);").unwrap();
+        db.execute("ROLLBACK;").unwrap();
+
+        let out = db
+            .execute("SELECT id, balance FROM bank ORDER BY id ASC;")
+            .unwrap();
+        assert_eq!(
+            out,
+            QueryOutput::Rows {
+                columns: vec!["id".into(), "balance".into()],
+                rows: vec![vec![Value::Int(1), Value::Int(100)]],
+                plan_used: "SeqScan (Full Table)",
+            }
+        );
+
+        // 2. Commit persists changes durably
+        db.execute("BEGIN;").unwrap();
+        db.execute("UPDATE bank SET balance = 50 WHERE id = 1;")
+            .unwrap();
+        db.execute("INSERT INTO bank VALUES (2, 150);").unwrap();
+        db.execute("COMMIT;").unwrap();
+
+        let out = db
+            .execute("SELECT id, balance FROM bank ORDER BY id ASC;")
+            .unwrap();
+        assert_eq!(
+            out,
+            QueryOutput::Rows {
+                columns: vec!["id".into(), "balance".into()],
+                rows: vec![
+                    vec![Value::Int(1), Value::Int(50)],
+                    vec![Value::Int(2), Value::Int(150)],
+                ],
+                plan_used: "SeqScan (Full Table)",
+            }
+        );
+    }
+
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(wal_path);
+}
