@@ -2,6 +2,8 @@
 
 A disk-backed, B+Tree-indexed relational SQL database engine built from scratch in Rust using only the standard library (`std`).
 
+**[Live WebAssembly SQL Playground → https://ferrum-db.vercel.app/](https://ferrum-db.vercel.app/)**
+
 ## Architecture
 
 ```text
