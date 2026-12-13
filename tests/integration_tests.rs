@@ -111,3 +111,40 @@ fn end_to_end_sql_index_scan_and_persistence() {
 
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn inner_join_hash_join_works() {
+    let path = temp_db_path("join");
+    {
+        let mut db = Database::open(&path).unwrap();
+        db.execute("CREATE TABLE users (id INT PRIMARY KEY, name TEXT);")
+            .unwrap();
+        db.execute("CREATE TABLE orders (oid INT PRIMARY KEY, user_id INT, amount INT);")
+            .unwrap();
+
+        db.execute("INSERT INTO users VALUES (1, 'Alice');").unwrap();
+        db.execute("INSERT INTO users VALUES (2, 'Bob');").unwrap();
+        db.execute("INSERT INTO orders VALUES (100, 1, 50);").unwrap();
+        db.execute("INSERT INTO orders VALUES (101, 1, 75);").unwrap();
+        db.execute("INSERT INTO orders VALUES (102, 2, 20);").unwrap();
+
+        let out = db
+            .execute(
+                "SELECT users.name, orders.amount FROM users INNER JOIN orders ON users.id = orders.user_id WHERE orders.amount >= 50 ORDER BY orders.amount ASC;",
+            )
+            .unwrap();
+
+        assert_eq!(
+            out,
+            QueryOutput::Rows {
+                columns: vec!["users.name".into(), "orders.amount".into()],
+                rows: vec![
+                    vec![Value::Text("Alice".into()), Value::Int(50)],
+                    vec![Value::Text("Alice".into()), Value::Int(75)],
+                ],
+                plan_used: "HashJoin (Inner)",
+            }
+        );
+    }
+    let _ = std::fs::remove_file(path);
+}

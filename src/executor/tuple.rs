@@ -6,7 +6,7 @@
 use crate::error::{DbError, Result};
 
 /// Supported column values in FerrumDB.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Value {
     Int(i64),
     Text(String),

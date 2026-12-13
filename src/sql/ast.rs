@@ -50,6 +50,13 @@ pub enum SelectColumns {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinClause {
+    pub table: String,
+    pub left_col: String,
+    pub right_col: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Statement {
     CreateTable {
         table: String,
@@ -62,6 +69,7 @@ pub enum Statement {
     Select {
         table: String,
         columns: SelectColumns,
+        join: Option<JoinClause>,
         where_clause: Option<Expr>,
         order_by: Option<OrderBy>,
         limit: Option<usize>,

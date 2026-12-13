@@ -75,5 +75,5 @@ ferrumdb> SELECT * FROM users WHERE id = 1;
 - [x] SQL Lexer, AST & Recursive-Descent Parser
 - [x] System Catalog, Rule-based Planner (`SeqScan` vs `IndexScan`), Volcano Executor & Interactive REPL
 - [x] `UPDATE` support & 10k-row `SeqScan` vs `B+Tree IndexScan` benchmark
-- [ ] `INNER JOIN` support
+- [x] `INNER JOIN` (`O(N+M)` Hash Join) & `AND`/`OR` boolean expressions
 - [ ] Write-Ahead Log (WAL) for crash recovery

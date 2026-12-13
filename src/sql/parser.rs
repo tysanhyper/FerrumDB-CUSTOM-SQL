@@ -3,7 +3,7 @@
 use crate::error::{DbError, Result};
 use crate::executor::tuple::Value;
 use crate::sql::ast::{
-    ColumnDef, CompareOp, DataType, Expr, OrderBy, SelectColumns, Statement,
+    ColumnDef, CompareOp, DataType, Expr, JoinClause, OrderBy, SelectColumns, Statement,
 };
 use crate::sql::lexer::{tokenize, Token};
 
@@ -69,6 +69,16 @@ impl Parser {
             other => Err(DbError::Syntax(format!(
                 "Expected identifier, found {other:?}"
             ))),
+        }
+    }
+
+    fn expect_col_ref(&mut self) -> Result<String> {
+        let first = self.expect_ident()?;
+        if self.consume_if(&Token::Dot) {
+            let second = self.expect_ident()?;
+            Ok(format!("{first}.{second}"))
+        } else {
+            Ok(first)
         }
     }
 
@@ -154,7 +164,7 @@ impl Parser {
         } else {
             let mut cols = Vec::new();
             loop {
-                cols.push(self.expect_ident()?);
+                cols.push(self.expect_col_ref()?);
                 if !self.consume_if(&Token::Comma) {
                     break;
                 }
@@ -165,6 +175,22 @@ impl Parser {
         self.expect(&Token::From)?;
         let table = self.expect_ident()?;
 
+        let join = if self.consume_if(&Token::Inner) {
+            self.expect(&Token::Join)?;
+            let join_table = self.expect_ident()?;
+            self.expect(&Token::On)?;
+            let left_col = self.expect_col_ref()?;
+            self.expect(&Token::Eq)?;
+            let right_col = self.expect_col_ref()?;
+            Some(JoinClause {
+                table: join_table,
+                left_col,
+                right_col,
+            })
+        } else {
+            None
+        };
+
         let where_clause = if self.consume_if(&Token::Where) {
             Some(self.parse_where()?)
         } else {
@@ -173,7 +199,7 @@ impl Parser {
 
         let order_by = if self.consume_if(&Token::Order) {
             self.expect(&Token::By)?;
-            let column = self.expect_ident()?;
+            let column = self.expect_col_ref()?;
             let descending = if self.consume_if(&Token::Desc) {
                 true
             } else {
@@ -201,6 +227,7 @@ impl Parser {
         Ok(Statement::Select {
             table,
             columns,
+            join,
             where_clause,
             order_by,
             limit,
@@ -228,7 +255,7 @@ impl Parser {
         self.expect(&Token::Update)?;
         let table = self.expect_ident()?;
         self.expect(&Token::Set)?;
-        let column = self.expect_ident()?;
+        let column = self.expect_col_ref()?;
         self.expect(&Token::Eq)?;
         let value = self.parse_literal()?;
 
@@ -275,7 +302,7 @@ impl Parser {
             return Ok(inner);
         }
 
-        let column = self.expect_ident()?;
+        let column = self.expect_col_ref()?;
         let op = match self.advance()? {
             Token::Eq => CompareOp::Eq,
             Token::NotEq => CompareOp::NotEq,
@@ -351,6 +378,7 @@ mod tests {
             Statement::Select {
                 table: "users".into(),
                 columns: SelectColumns::Named(vec!["name".into()]),
+                join: None,
                 where_clause: Some(Expr::Compare {
                     column: "id".into(),
                     op: CompareOp::GtEq,

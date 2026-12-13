@@ -12,6 +12,9 @@ pub enum Token {
     Values,
     Select,
     From,
+    Inner,
+    Join,
+    On,
     Where,
     And,
     Or,
@@ -40,6 +43,7 @@ pub enum Token {
     LParen,
     RParen,
     Comma,
+    Dot,
     Semicolon,
     Star,
     Eq,
@@ -78,6 +82,11 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>> {
             }
             ',' => {
                 tokens.push(Token::Comma);
+                i += 1;
+                continue;
+            }
+            '.' => {
+                tokens.push(Token::Dot);
                 i += 1;
                 continue;
             }
@@ -177,6 +186,9 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>> {
                 "VALUES" => Token::Values,
                 "SELECT" => Token::Select,
                 "FROM" => Token::From,
+                "INNER" => Token::Inner,
+                "JOIN" => Token::Join,
+                "ON" => Token::On,
                 "WHERE" => Token::Where,
                 "AND" => Token::And,
                 "OR" => Token::Or,

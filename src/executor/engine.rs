@@ -1,6 +1,7 @@
 //! Query Execution Engine (Volcano Iterator Model) & `Database` entrypoint.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::catalog::catalog::Catalog;
@@ -9,7 +10,7 @@ use crate::error::{DbError, Result};
 use crate::executor::tuple::{Tuple, Value};
 use crate::index::btree::{BPlusTree, RecordId};
 use crate::planner::planner::{choose_scan_plan, ScanPlan};
-use crate::sql::ast::{CompareOp, DataType, Expr, OrderBy, SelectColumns, Statement};
+use crate::sql::ast::{CompareOp, DataType, Expr, JoinClause, OrderBy, SelectColumns, Statement};
 use crate::sql::parser::Parser;
 use crate::storage::buffer_pool::BufferPoolManager;
 use crate::storage::disk::DiskManager;
@@ -164,10 +165,11 @@ impl Database {
             Statement::Select {
                 table,
                 columns,
+                join,
                 where_clause,
                 order_by,
                 limit,
-            } => self.exec_select(table, columns, where_clause, order_by, limit),
+            } => self.exec_select(table, columns, join, where_clause, order_by, limit),
             Statement::Delete {
                 table,
                 where_clause,
@@ -336,10 +338,15 @@ impl Database {
         &mut self,
         table: String,
         columns: SelectColumns,
+        join: Option<JoinClause>,
         where_clause: Option<Expr>,
         order_by: Option<OrderBy>,
         limit: Option<usize>,
     ) -> Result<QueryOutput> {
+        if let Some(jc) = join {
+            return self.exec_hash_join(&table, columns, jc, where_clause, order_by, limit);
+        }
+
         let schema = self.catalog.get_table(&table)?.clone();
         let plan = choose_scan_plan(&schema, where_clause.as_ref());
         let plan_used = plan.label();
@@ -398,6 +405,115 @@ impl Database {
             columns: out_cols,
             rows,
             plan_used,
+        })
+    }
+
+    /// O(N + M) Hash Join for `INNER JOIN`:
+    /// 1. Build phase: hash right table rows into a `HashMap<JoinKey, Vec<Tuple>>`.
+    /// 2. Probe phase: stream left table rows and emit matching combined tuples.
+    fn exec_hash_join(
+        &mut self,
+        left_table: &str,
+        columns: SelectColumns,
+        jc: JoinClause,
+        where_clause: Option<Expr>,
+        order_by: Option<OrderBy>,
+        limit: Option<usize>,
+    ) -> Result<QueryOutput> {
+        let left_schema = self.catalog.get_table(left_table)?.clone();
+        let right_schema = self.catalog.get_table(&jc.table)?.clone();
+
+        let left_key_idx = resolve_single_table_col(&left_schema, &jc.left_col)?;
+        let right_key_idx = resolve_single_table_col(&right_schema, &jc.right_col)?;
+
+        // Build phase: scan right table into HashMap
+        let mut right_iter = SeqScanIter::new(right_schema.heap_pages.clone());
+        let mut hash_table: HashMap<Value, Vec<Tuple>> = HashMap::new();
+        while let Some((_, r_tuple)) = right_iter.next_row(&mut self.bpm)? {
+            let key = r_tuple.values[right_key_idx].clone();
+            hash_table.entry(key).or_default().push(r_tuple);
+        }
+
+        // Probe phase: stream left table and combine matching pairs
+        let mut left_iter = SeqScanIter::new(left_schema.heap_pages.clone());
+        let mut joined_tuples = Vec::new();
+        while let Some((_, l_tuple)) = left_iter.next_row(&mut self.bpm)? {
+            let key = &l_tuple.values[left_key_idx];
+            if let Some(matches) = hash_table.get(key) {
+                for r_tuple in matches {
+                    let mut combined = l_tuple.values.clone();
+                    combined.extend(r_tuple.values.iter().cloned());
+                    joined_tuples.push(Tuple::new(combined));
+                }
+            }
+        }
+
+        // Combined qualified column names (e.g., "users.id", "orders.amount")
+        let mut qualified_cols: Vec<String> = left_schema
+            .columns
+            .iter()
+            .map(|c| format!("{left_table}.{}", c.name))
+            .collect();
+        qualified_cols.extend(
+            right_schema
+                .columns
+                .iter()
+                .map(|c| format!("{}.{}", jc.table, c.name)),
+        );
+
+        // Optional WHERE filter on joined rows
+        if let Some(expr) = where_clause {
+            let mut filtered = Vec::with_capacity(joined_tuples.len());
+            for t in joined_tuples {
+                if eval_expr_with_resolver(&expr, &t, |name| {
+                    resolve_joined_col(&qualified_cols, name)
+                })? {
+                    filtered.push(t);
+                }
+            }
+            joined_tuples = filtered;
+        }
+
+        // Optional ORDER BY
+        if let Some(ob) = order_by {
+            let col_idx = resolve_joined_col(&qualified_cols, &ob.column)?;
+            joined_tuples.sort_by(|a, b| {
+                let ord = compare_values(&a.values[col_idx], &b.values[col_idx])
+                    .unwrap_or(Ordering::Equal);
+                if ob.descending {
+                    ord.reverse()
+                } else {
+                    ord
+                }
+            });
+        }
+
+        // Optional LIMIT
+        if let Some(n) = limit {
+            joined_tuples.truncate(n);
+        }
+
+        // Projection
+        let (out_cols, col_indices): (Vec<String>, Vec<usize>) = match columns {
+            SelectColumns::All => (qualified_cols.clone(), (0..qualified_cols.len()).collect()),
+            SelectColumns::Named(names) => {
+                let mut idxs = Vec::with_capacity(names.len());
+                for name in &names {
+                    idxs.push(resolve_joined_col(&qualified_cols, name)?);
+                }
+                (names, idxs)
+            }
+        };
+
+        let rows = joined_tuples
+            .into_iter()
+            .map(|t| col_indices.iter().map(|&i| t.values[i].clone()).collect())
+            .collect();
+
+        Ok(QueryOutput::Rows {
+            columns: out_cols,
+            rows,
+            plan_used: "HashJoin (Inner)",
         })
     }
 
@@ -560,19 +676,59 @@ fn compare_values(a: &Value, b: &Value) -> Result<Ordering> {
     }
 }
 
+fn resolve_single_table_col(schema: &TableSchema, name: &str) -> Result<usize> {
+    let bare = name
+        .strip_prefix(&format!("{}.", schema.name))
+        .unwrap_or(name);
+    schema.column_index(bare).ok_or_else(|| {
+        DbError::Execution(format!("Unknown column '{name}' in table '{}'", schema.name))
+    })
+}
+
+fn resolve_joined_col(qualified_cols: &[String], name: &str) -> Result<usize> {
+    if let Some(idx) = qualified_cols.iter().position(|q| q == name) {
+        return Ok(idx);
+    }
+    let suffix = format!(".{name}");
+    let matches: Vec<usize> = qualified_cols
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| q.ends_with(&suffix))
+        .map(|(i, _)| i)
+        .collect();
+    match matches.len() {
+        1 => Ok(matches[0]),
+        0 => Err(DbError::Execution(format!("Unknown column '{name}'"))),
+        _ => Err(DbError::Execution(format!(
+            "Ambiguous column '{name}' — qualify it as table.{name}"
+        ))),
+    }
+}
+
 fn eval_expr(expr: &Expr, schema: &TableSchema, tuple: &Tuple) -> Result<bool> {
+    eval_expr_with_resolver(expr, tuple, |col| {
+        schema
+            .column_index(col)
+            .ok_or_else(|| DbError::Execution(format!("Unknown column in WHERE: '{col}'")))
+    })
+}
+
+fn eval_expr_with_resolver<F>(expr: &Expr, tuple: &Tuple, resolve: F) -> Result<bool>
+where
+    F: Fn(&str) -> Result<usize> + Copy,
+{
     match expr {
         Expr::Compare { column, op, value } => {
-            let col_idx = schema
-                .column_index(column)
-                .ok_or_else(|| DbError::Execution(format!("Unknown column in WHERE: '{column}'")))?;
+            let col_idx = resolve(column)?;
             eval_compare(&tuple.values[col_idx], op, value)
         }
         Expr::And(left, right) => {
-            Ok(eval_expr(left, schema, tuple)? && eval_expr(right, schema, tuple)?)
+            Ok(eval_expr_with_resolver(left, tuple, resolve)?
+                && eval_expr_with_resolver(right, tuple, resolve)?)
         }
         Expr::Or(left, right) => {
-            Ok(eval_expr(left, schema, tuple)? || eval_expr(right, schema, tuple)?)
+            Ok(eval_expr_with_resolver(left, tuple, resolve)?
+                || eval_expr_with_resolver(right, tuple, resolve)?)
         }
     }
 }
