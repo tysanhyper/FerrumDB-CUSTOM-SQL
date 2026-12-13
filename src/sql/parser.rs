@@ -3,7 +3,7 @@
 use crate::error::{DbError, Result};
 use crate::executor::tuple::Value;
 use crate::sql::ast::{
-    ColumnDef, CompareOp, DataType, OrderBy, SelectColumns, Statement, WhereClause,
+    ColumnDef, CompareOp, DataType, Expr, OrderBy, SelectColumns, Statement,
 };
 use crate::sql::lexer::{tokenize, Token};
 
@@ -246,7 +246,35 @@ impl Parser {
         })
     }
 
-    fn parse_where(&mut self) -> Result<WhereClause> {
+    fn parse_where(&mut self) -> Result<Expr> {
+        self.parse_or()
+    }
+
+    fn parse_or(&mut self) -> Result<Expr> {
+        let mut left = self.parse_and()?;
+        while self.consume_if(&Token::Or) {
+            let right = self.parse_and()?;
+            left = Expr::Or(Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_and(&mut self) -> Result<Expr> {
+        let mut left = self.parse_primary_expr()?;
+        while self.consume_if(&Token::And) {
+            let right = self.parse_primary_expr()?;
+            left = Expr::And(Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_primary_expr(&mut self) -> Result<Expr> {
+        if self.consume_if(&Token::LParen) {
+            let inner = self.parse_or()?;
+            self.expect(&Token::RParen)?;
+            return Ok(inner);
+        }
+
         let column = self.expect_ident()?;
         let op = match self.advance()? {
             Token::Eq => CompareOp::Eq,
@@ -262,7 +290,7 @@ impl Parser {
             }
         };
         let value = self.parse_literal()?;
-        Ok(WhereClause { column, op, value })
+        Ok(Expr::Compare { column, op, value })
     }
 
     fn parse_literal(&mut self) -> Result<Value> {
@@ -323,7 +351,7 @@ mod tests {
             Statement::Select {
                 table: "users".into(),
                 columns: SelectColumns::Named(vec!["name".into()]),
-                where_clause: Some(WhereClause {
+                where_clause: Some(Expr::Compare {
                     column: "id".into(),
                     op: CompareOp::GtEq,
                     value: Value::Int(5),

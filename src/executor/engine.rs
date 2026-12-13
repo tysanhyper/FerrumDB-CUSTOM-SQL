@@ -9,7 +9,7 @@ use crate::error::{DbError, Result};
 use crate::executor::tuple::{Tuple, Value};
 use crate::index::btree::{BPlusTree, RecordId};
 use crate::planner::planner::{choose_scan_plan, ScanPlan};
-use crate::sql::ast::{CompareOp, DataType, OrderBy, SelectColumns, Statement, WhereClause};
+use crate::sql::ast::{CompareOp, DataType, Expr, OrderBy, SelectColumns, Statement};
 use crate::sql::parser::Parser;
 use crate::storage::buffer_pool::BufferPoolManager;
 use crate::storage::disk::DiskManager;
@@ -126,15 +126,14 @@ impl RowIterator for IndexScanIter {
 /// Filter operator wrapping any child `RowIterator`.
 struct FilterIter {
     child: Box<dyn RowIterator>,
-    col_idx: usize,
-    op: CompareOp,
-    target: Value,
+    schema: TableSchema,
+    expr: Expr,
 }
 
 impl RowIterator for FilterIter {
     fn next_row(&mut self, bpm: &mut BufferPoolManager) -> Result<Option<(RecordId, Tuple)>> {
         while let Some((rid, tuple)) = self.child.next_row(bpm)? {
-            if eval_compare(&tuple.values[self.col_idx], &self.op, &self.target)? {
+            if eval_expr(&self.expr, &self.schema, &tuple)? {
                 return Ok(Some((rid, tuple)));
             }
         }
@@ -337,7 +336,7 @@ impl Database {
         &mut self,
         table: String,
         columns: SelectColumns,
-        where_clause: Option<WhereClause>,
+        where_clause: Option<Expr>,
         order_by: Option<OrderBy>,
         limit: Option<usize>,
     ) -> Result<QueryOutput> {
@@ -402,7 +401,7 @@ impl Database {
         })
     }
 
-    fn exec_delete(&mut self, table: String, where_clause: Option<WhereClause>) -> Result<QueryOutput> {
+    fn exec_delete(&mut self, table: String, where_clause: Option<Expr>) -> Result<QueryOutput> {
         let schema = self.catalog.get_table(&table)?.clone();
         let plan = choose_scan_plan(&schema, where_clause.as_ref());
         let mut iter = self.build_scan_iterator(&schema, &plan, where_clause.as_ref())?;
@@ -429,7 +428,7 @@ impl Database {
         table: String,
         column: String,
         value: Value,
-        where_clause: Option<WhereClause>,
+        where_clause: Option<Expr>,
     ) -> Result<QueryOutput> {
         let schema = self.catalog.get_table(&table)?.clone();
         let col_idx = schema
@@ -492,7 +491,7 @@ impl Database {
         &mut self,
         schema: &TableSchema,
         plan: &ScanPlan,
-        where_clause: Option<&WhereClause>,
+        where_clause: Option<&Expr>,
     ) -> Result<Box<dyn RowIterator>> {
         match plan {
             ScanPlan::IndexPointScan { root_page_id, key } => {
@@ -515,15 +514,11 @@ impl Database {
             }
             ScanPlan::SeqScan => {
                 let base: Box<dyn RowIterator> = Box::new(SeqScanIter::new(schema.heap_pages.clone()));
-                if let Some(wc) = where_clause {
-                    let col_idx = schema.column_index(&wc.column).ok_or_else(|| {
-                        DbError::Execution(format!("Unknown column in WHERE: '{}'", wc.column))
-                    })?;
+                if let Some(expr) = where_clause {
                     Ok(Box::new(FilterIter {
                         child: base,
-                        col_idx,
-                        op: wc.op.clone(),
-                        target: wc.value.clone(),
+                        schema: schema.clone(),
+                        expr: expr.clone(),
                     }))
                 } else {
                     Ok(base)
@@ -562,6 +557,23 @@ fn compare_values(a: &Value, b: &Value) -> Result<Ordering> {
         _ => Err(DbError::Execution(
             "Cannot compare values of different types".into(),
         )),
+    }
+}
+
+fn eval_expr(expr: &Expr, schema: &TableSchema, tuple: &Tuple) -> Result<bool> {
+    match expr {
+        Expr::Compare { column, op, value } => {
+            let col_idx = schema
+                .column_index(column)
+                .ok_or_else(|| DbError::Execution(format!("Unknown column in WHERE: '{column}'")))?;
+            eval_compare(&tuple.values[col_idx], op, value)
+        }
+        Expr::And(left, right) => {
+            Ok(eval_expr(left, schema, tuple)? && eval_expr(right, schema, tuple)?)
+        }
+        Expr::Or(left, right) => {
+            Ok(eval_expr(left, schema, tuple)? || eval_expr(right, schema, tuple)?)
+        }
     }
 }
 

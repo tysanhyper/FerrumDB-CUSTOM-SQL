@@ -53,6 +53,19 @@ fn end_to_end_sql_index_scan_and_persistence() {
             }
         );
 
+        // Compound AND/OR with parentheses
+        let out = db
+            .execute("SELECT name FROM users WHERE active = true AND (id = 5 OR id = 20);")
+            .unwrap();
+        assert_eq!(
+            out,
+            QueryOutput::Rows {
+                columns: vec!["name".into()],
+                rows: vec![vec![Value::Text("Charlie".into())]],
+                plan_used: "SeqScan (Full Table)",
+            }
+        );
+
         // Delete row id=5
         let del = db.execute("DELETE FROM users WHERE id = 5;").unwrap();
         assert_eq!(del, QueryOutput::Message("1 row(s) deleted.".into()));

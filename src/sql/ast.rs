@@ -27,10 +27,14 @@ pub enum CompareOp {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WhereClause {
-    pub column: String,
-    pub op: CompareOp,
-    pub value: Value,
+pub enum Expr {
+    Compare {
+        column: String,
+        op: CompareOp,
+        value: Value,
+    },
+    And(Box<Expr>, Box<Expr>),
+    Or(Box<Expr>, Box<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,18 +62,18 @@ pub enum Statement {
     Select {
         table: String,
         columns: SelectColumns,
-        where_clause: Option<WhereClause>,
+        where_clause: Option<Expr>,
         order_by: Option<OrderBy>,
         limit: Option<usize>,
     },
     Delete {
         table: String,
-        where_clause: Option<WhereClause>,
+        where_clause: Option<Expr>,
     },
     Update {
         table: String,
         column: String,
         value: Value,
-        where_clause: Option<WhereClause>,
+        where_clause: Option<Expr>,
     },
 }

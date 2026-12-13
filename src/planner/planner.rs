@@ -2,7 +2,7 @@
 
 use crate::catalog::schema::TableSchema;
 use crate::executor::tuple::Value;
-use crate::sql::ast::{CompareOp, WhereClause};
+use crate::sql::ast::{CompareOp, Expr};
 use crate::storage::page::PageId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,9 +29,9 @@ impl ScanPlan {
     }
 }
 
-/// Choose the fastest physical scan plan for a query's `WHERE` clause.
-pub fn choose_scan_plan(schema: &TableSchema, where_clause: Option<&WhereClause>) -> ScanPlan {
-    let Some(wc) = where_clause else {
+/// Choose the fastest physical scan plan for a query's `WHERE` expression.
+pub fn choose_scan_plan(schema: &TableSchema, where_clause: Option<&Expr>) -> ScanPlan {
+    let Some(Expr::Compare { column, op, value }) = where_clause else {
         return ScanPlan::SeqScan;
     };
 
@@ -39,15 +39,15 @@ pub fn choose_scan_plan(schema: &TableSchema, where_clause: Option<&WhereClause>
         return ScanPlan::SeqScan;
     };
 
-    if schema.columns[pk_col_idx].name != wc.column {
+    if schema.columns[pk_col_idx].name != *column {
         return ScanPlan::SeqScan;
     }
 
-    let Value::Int(key) = wc.value else {
+    let Value::Int(key) = *value else {
         return ScanPlan::SeqScan;
     };
 
-    match wc.op {
+    match op {
         CompareOp::Eq => ScanPlan::IndexPointScan { root_page_id, key },
         CompareOp::Gt => ScanPlan::IndexRangeScan {
             root_page_id,
