@@ -57,6 +57,12 @@ fn end_to_end_sql_index_scan_and_persistence() {
         let del = db.execute("DELETE FROM users WHERE id = 5;").unwrap();
         assert_eq!(del, QueryOutput::Message("1 row(s) deleted.".into()));
 
+        // Update row id=20 (changes name from 'Charlie' to 'Charles')
+        let upd = db
+            .execute("UPDATE users SET name = 'Charles' WHERE id = 20;")
+            .unwrap();
+        assert_eq!(upd, QueryOutput::Message("1 row(s) updated.".into()));
+
         db.flush().unwrap();
     }
 
@@ -72,7 +78,7 @@ fn end_to_end_sql_index_scan_and_persistence() {
                 columns: vec!["id".into(), "name".into()],
                 rows: vec![
                     vec![Value::Int(10), Value::Text("Alice".into())],
-                    vec![Value::Int(20), Value::Text("Charlie".into())],
+                    vec![Value::Int(20), Value::Text("Charles".into())],
                 ],
                 plan_used: "SeqScan (Full Table)",
             }

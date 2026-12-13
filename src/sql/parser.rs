@@ -77,6 +77,7 @@ impl Parser {
             Some(Token::Create) => self.parse_create_table(),
             Some(Token::Insert) => self.parse_insert(),
             Some(Token::Select) => self.parse_select(),
+            Some(Token::Update) => self.parse_update(),
             Some(Token::Delete) => self.parse_delete(),
             Some(other) => Err(DbError::Syntax(format!(
                 "Unexpected start of statement: {other:?}"
@@ -219,6 +220,28 @@ impl Parser {
 
         Ok(Statement::Delete {
             table,
+            where_clause,
+        })
+    }
+
+    fn parse_update(&mut self) -> Result<Statement> {
+        self.expect(&Token::Update)?;
+        let table = self.expect_ident()?;
+        self.expect(&Token::Set)?;
+        let column = self.expect_ident()?;
+        self.expect(&Token::Eq)?;
+        let value = self.parse_literal()?;
+
+        let where_clause = if self.consume_if(&Token::Where) {
+            Some(self.parse_where()?)
+        } else {
+            None
+        };
+
+        Ok(Statement::Update {
+            table,
+            column,
+            value,
             where_clause,
         })
     }

@@ -27,8 +27,15 @@ A disk-backed, B+Tree-indexed relational SQL database engine built from scratch 
 - **Disk Manager (`src/storage/disk.rs`)**: Page-aligned file I/O with a Page 0 header enforcing `FERRUMDB` magic bytes and format versioning.
 - **Buffer Pool Manager (`src/storage/buffer_pool.rs`)**: In-memory page frame cache with `pin_count` tracking, dirty-page writeback, and LRU eviction.
 - **B+Tree Index (`src/index/btree.rs`)**: Disk-backed B+Tree stored in 4 KB pages supporting $O(\log N)$ point lookups, linked-leaf range scans, and automatic leaf/internal/root node splits.
-- **SQL Frontend (`src/sql/`)**: Hand-written Lexer, AST, and Recursive-Descent Parser supporting `CREATE TABLE`, `INSERT`, `SELECT` (`WHERE`, `ORDER BY`, `LIMIT`), and `DELETE`.
+- **SQL Frontend (`src/sql/`)**: Hand-written Lexer, AST, and Recursive-Descent Parser supporting `CREATE TABLE`, `INSERT`, `SELECT` (`WHERE`, `ORDER BY`, `LIMIT`), `UPDATE`, and `DELETE`.
 - **Catalog, Planner & Volcano Executor (`src/catalog/`, `src/planner/`, `src/executor/engine.rs`)**: Persisted table/index metadata, rule-based `IndexScan` vs `SeqScan` selection, and pull-based row iterators.
+
+## Benchmark (`cargo run --release --example bench`)
+
+10,000-row table (`id INT PRIMARY KEY, score INT, label TEXT`):
+- **Bulk Insert (with B+Tree indexing)**: `27.60 ms`
+- **SeqScan (`WHERE score = 9500`)**: `1,239.1 µs` (`1.239 ms`)
+- **B+Tree IndexScan (`WHERE id = 9500`)**: `5.4 µs` (`0.005 ms`) — **231.0x speedup**
 
 ## Getting Started
 
@@ -67,5 +74,6 @@ ferrumdb> SELECT * FROM users WHERE id = 1;
 - [x] Disk-backed B+Tree index with node splitting & range scans
 - [x] SQL Lexer, AST & Recursive-Descent Parser
 - [x] System Catalog, Rule-based Planner (`SeqScan` vs `IndexScan`), Volcano Executor & Interactive REPL
-- [ ] `INNER JOIN` & `UPDATE` support
-- [ ] Write-Ahead Log (WAL) for crash recovery & latency benchmarks
+- [x] `UPDATE` support & 10k-row `SeqScan` vs `B+Tree IndexScan` benchmark
+- [ ] `INNER JOIN` support
+- [ ] Write-Ahead Log (WAL) for crash recovery

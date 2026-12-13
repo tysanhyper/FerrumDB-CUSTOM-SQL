@@ -66,4 +66,10 @@ pub enum Statement {
         table: String,
         where_clause: Option<WhereClause>,
     },
+    Update {
+        table: String,
+        column: String,
+        value: Value,
+        where_clause: Option<WhereClause>,
+    },
 }

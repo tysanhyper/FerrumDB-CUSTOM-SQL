@@ -173,6 +173,12 @@ impl Database {
                 table,
                 where_clause,
             } => self.exec_delete(table, where_clause),
+            Statement::Update {
+                table,
+                column,
+                value,
+                where_clause,
+            } => self.exec_update(table, column, value, where_clause),
         }
     }
 
@@ -246,35 +252,35 @@ impl Database {
 
         // Validate column types
         for (col, val) in schema.columns.iter().zip(values.iter()) {
-            let matches = matches!(
-                (&col.data_type, val),
-                (DataType::Int, Value::Int(_))
-                    | (DataType::Text, Value::Text(_))
-                    | (DataType::Bool, Value::Bool(_))
-            );
-            if !matches {
-                return Err(DbError::Execution(format!(
-                    "Type mismatch for column '{}': expected {:?}",
-                    col.name, col.data_type
-                )));
-            }
+            validate_value_type(&col.name, &col.data_type, val)?;
         }
 
         // Enforce primary key uniqueness if indexed
         if let Some((pk_col_idx, root_pid)) = schema.pk_index {
             if let Value::Int(pk_val) = values[pk_col_idx] {
                 let tree = BPlusTree::open(root_pid);
-                if tree.search(&mut self.bpm, pk_val)?.is_some() {
-                    return Err(DbError::Execution(format!(
-                        "Duplicate PRIMARY KEY value: {pk_val}"
-                    )));
+                if let Some(existing_rid) = tree.search(&mut self.bpm, pk_val)? {
+                    if self.is_rid_alive(existing_rid)? {
+                        return Err(DbError::Execution(format!(
+                            "Duplicate PRIMARY KEY value: {pk_val}"
+                        )));
+                    }
                 }
             }
         }
 
+        self.insert_row_into_table(&table, &schema, values)?;
+        Ok(QueryOutput::Message("1 row inserted.".into()))
+    }
+
+    fn insert_row_into_table(
+        &mut self,
+        table: &str,
+        schema: &TableSchema,
+        values: Vec<Value>,
+    ) -> Result<()> {
         let tuple_bytes = Tuple::new(values.clone()).to_bytes()?;
 
-        // Try inserting into the last heap page; allocate a new heap page if full.
         let last_pid = *schema
             .heap_pages
             .last()
@@ -302,7 +308,7 @@ impl Database {
             self.bpm.unpin_page(new_pid, true)?; // unpin fetch_page_mut
             self.bpm.unpin_page(new_pid, true)?; // unpin new_page
             self.catalog
-                .get_table_mut(&table)?
+                .get_table_mut(table)?
                 .heap_pages
                 .push(new_pid);
             self.catalog.save(&mut self.bpm)?;
@@ -312,20 +318,19 @@ impl Database {
             }
         };
 
-        // Update B+Tree index (and save new root_page_id if the root split!)
         if let Some((pk_col_idx, root_pid)) = schema.pk_index {
             if let Value::Int(pk_val) = values[pk_col_idx] {
                 let mut tree = BPlusTree::open(root_pid);
                 tree.insert(&mut self.bpm, pk_val, rid)?;
                 if tree.root_page_id != root_pid {
-                    self.catalog.get_table_mut(&table)?.pk_index =
+                    self.catalog.get_table_mut(table)?.pk_index =
                         Some((pk_col_idx, tree.root_page_id));
                     self.catalog.save(&mut self.bpm)?;
                 }
             }
         }
 
-        Ok(QueryOutput::Message("1 row inserted.".into()))
+        Ok(())
     }
 
     fn exec_select(
@@ -419,6 +424,70 @@ impl Database {
         Ok(QueryOutput::Message(format!("{deleted} row(s) deleted.")))
     }
 
+    fn exec_update(
+        &mut self,
+        table: String,
+        column: String,
+        value: Value,
+        where_clause: Option<WhereClause>,
+    ) -> Result<QueryOutput> {
+        let schema = self.catalog.get_table(&table)?.clone();
+        let col_idx = schema
+            .column_index(&column)
+            .ok_or_else(|| DbError::Execution(format!("Unknown column '{column}' in '{table}'")))?;
+        validate_value_type(&column, &schema.columns[col_idx].data_type, &value)?;
+
+        let plan = choose_scan_plan(&schema, where_clause.as_ref());
+        let mut iter = self.build_scan_iterator(&schema, &plan, where_clause.as_ref())?;
+
+        let mut matches = Vec::new();
+        while let Some((rid, tuple)) = iter.next_row(&mut self.bpm)? {
+            matches.push((rid, tuple));
+        }
+
+        if let Some((pk_col_idx, root_pid)) = schema.pk_index {
+            if col_idx == pk_col_idx && matches.len() > 1 {
+                return Err(DbError::Execution(
+                    "Cannot update PRIMARY KEY across multiple rows".into(),
+                ));
+            }
+            if col_idx == pk_col_idx && matches.len() == 1 {
+                if let Value::Int(new_pk) = value {
+                    if matches[0].1.values[pk_col_idx] != value {
+                        let tree = BPlusTree::open(root_pid);
+                        if let Some(existing_rid) = tree.search(&mut self.bpm, new_pk)? {
+                            if self.is_rid_alive(existing_rid)? {
+                                return Err(DbError::Execution(format!(
+                                    "Duplicate PRIMARY KEY value: {new_pk}"
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let updated = matches.len();
+        for (old_rid, mut tuple) in matches {
+            let page = self.bpm.fetch_page_mut(old_rid.page_id)?;
+            page.delete_tuple(old_rid.slot_id)?;
+            self.bpm.unpin_page(old_rid.page_id, true)?;
+
+            tuple.values[col_idx] = value.clone();
+            let current_schema = self.catalog.get_table(&table)?.clone();
+            self.insert_row_into_table(&table, &current_schema, tuple.values)?;
+        }
+
+        Ok(QueryOutput::Message(format!("{updated} row(s) updated.")))
+    }
+
+    fn is_rid_alive(&mut self, rid: RecordId) -> Result<bool> {
+        let page = self.bpm.fetch_page(rid.page_id)?;
+        let alive = page.get_tuple(rid.slot_id)?.is_some();
+        self.bpm.unpin_page(rid.page_id, false)?;
+        Ok(alive)
+    }
+
     fn build_scan_iterator(
         &mut self,
         schema: &TableSchema,
@@ -468,6 +537,21 @@ impl Drop for Database {
     fn drop(&mut self) {
         let _ = self.flush();
     }
+}
+
+fn validate_value_type(col_name: &str, expected: &DataType, val: &Value) -> Result<()> {
+    let matches = matches!(
+        (expected, val),
+        (DataType::Int, Value::Int(_))
+            | (DataType::Text, Value::Text(_))
+            | (DataType::Bool, Value::Bool(_))
+    );
+    if !matches {
+        return Err(DbError::Execution(format!(
+            "Type mismatch for column '{col_name}': expected {expected:?}"
+        )));
+    }
+    Ok(())
 }
 
 fn compare_values(a: &Value, b: &Value) -> Result<Ordering> {

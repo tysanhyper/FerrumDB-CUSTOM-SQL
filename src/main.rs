@@ -96,6 +96,7 @@ fn print_help() {
     println!("  CREATE TABLE <name> (<col> <INT|TEXT|BOOL> [PRIMARY KEY], ...);");
     println!("  INSERT INTO <name> VALUES (<val>, ...);");
     println!("  SELECT <*|cols> FROM <name> [WHERE <col> <op> <val>] [ORDER BY <col> [ASC|DESC]] [LIMIT <n>];");
+    println!("  UPDATE <name> SET <col> = <val> [WHERE <col> <op> <val>];");
     println!("  DELETE FROM <name> [WHERE <col> <op> <val>];");
 }
 
