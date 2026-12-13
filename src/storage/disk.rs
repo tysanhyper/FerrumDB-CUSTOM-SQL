@@ -107,6 +107,21 @@ impl DiskManager {
     pub fn num_pages(&self) -> u32 {
         self.num_pages
     }
+
+    /// Read the catalog root `PageId` stored in Page 0 bytes `12..16` (`0` = no catalog yet).
+    pub fn catalog_page_id(&mut self) -> Result<PageId> {
+        let mut header = [0u8; PAGE_SIZE];
+        self.read_page(0, &mut header)?;
+        Ok(u32::from_le_bytes(header[12..16].try_into().unwrap()))
+    }
+
+    /// Persist the catalog root `PageId` into Page 0 bytes `12..16`.
+    pub fn set_catalog_page_id(&mut self, page_id: PageId) -> Result<()> {
+        let mut header = [0u8; PAGE_SIZE];
+        self.read_page(0, &mut header)?;
+        header[12..16].copy_from_slice(&page_id.to_le_bytes());
+        self.write_page(0, &header)
+    }
 }
 
 #[cfg(test)]

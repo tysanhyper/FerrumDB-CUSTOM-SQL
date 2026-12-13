@@ -148,6 +148,14 @@ impl BufferPoolManager {
         self.disk.num_pages()
     }
 
+    pub fn catalog_page_id(&mut self) -> Result<PageId> {
+        self.disk.catalog_page_id()
+    }
+
+    pub fn set_catalog_page_id(&mut self, page_id: PageId) -> Result<()> {
+        self.disk.set_catalog_page_id(page_id)
+    }
+
     /// Ensure `page_id` is in a frame, pin it, and return its `frame_id`.
     fn load_or_pin(&mut self, page_id: PageId) -> Result<usize> {
         if let Some(&frame_id) = self.page_table.get(&page_id) {

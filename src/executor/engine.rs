@@ -1,0 +1,494 @@
+//! Query Execution Engine (Volcano Iterator Model) & `Database` entrypoint.
+
+use std::cmp::Ordering;
+use std::path::Path;
+
+use crate::catalog::catalog::Catalog;
+use crate::catalog::schema::TableSchema;
+use crate::error::{DbError, Result};
+use crate::executor::tuple::{Tuple, Value};
+use crate::index::btree::{BPlusTree, RecordId};
+use crate::planner::planner::{choose_scan_plan, ScanPlan};
+use crate::sql::ast::{CompareOp, DataType, OrderBy, SelectColumns, Statement, WhereClause};
+use crate::sql::parser::Parser;
+use crate::storage::buffer_pool::BufferPoolManager;
+use crate::storage::disk::DiskManager;
+use crate::storage::page::PageId;
+
+const DEFAULT_POOL_SIZE: usize = 64;
+
+/// Output returned by `Database::execute(sql)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueryOutput {
+    Message(String),
+    Rows {
+        columns: Vec<String>,
+        rows: Vec<Vec<Value>>,
+        plan_used: &'static str,
+    },
+}
+
+/// Volcano-style row iterator (`next_row()` pulls one `(RecordId, Tuple)` at a time).
+trait RowIterator {
+    fn next_row(&mut self, bpm: &mut BufferPoolManager) -> Result<Option<(RecordId, Tuple)>>;
+}
+
+/// Sequential Scan over a table's heap pages.
+struct SeqScanIter {
+    heap_pages: Vec<PageId>,
+    page_idx: usize,
+    slot_id: u16,
+    current_num_slots: Option<u16>,
+}
+
+impl SeqScanIter {
+    fn new(heap_pages: Vec<PageId>) -> Self {
+        Self {
+            heap_pages,
+            page_idx: 0,
+            slot_id: 0,
+            current_num_slots: None,
+        }
+    }
+}
+
+impl RowIterator for SeqScanIter {
+    fn next_row(&mut self, bpm: &mut BufferPoolManager) -> Result<Option<(RecordId, Tuple)>> {
+        while self.page_idx < self.heap_pages.len() {
+            let pid = self.heap_pages[self.page_idx];
+            let page = bpm.fetch_page(pid)?;
+
+            let num_slots = match self.current_num_slots {
+                Some(n) => n,
+                None => {
+                    let n = page.num_slots();
+                    self.current_num_slots = Some(n);
+                    n
+                }
+            };
+
+            while self.slot_id < num_slots {
+                let sid = self.slot_id;
+                self.slot_id += 1;
+                if let Some(raw) = page.get_tuple(sid)? {
+                    let (tuple, _) = Tuple::from_bytes(raw)?;
+                    bpm.unpin_page(pid, false)?;
+                    return Ok(Some((
+                        RecordId {
+                            page_id: pid,
+                            slot_id: sid,
+                        },
+                        tuple,
+                    )));
+                }
+            }
+
+            bpm.unpin_page(pid, false)?;
+            self.page_idx += 1;
+            self.slot_id = 0;
+            self.current_num_slots = None;
+        }
+        Ok(None)
+    }
+}
+
+/// Index Scan pulling matching `RecordId`s from a B+Tree and fetching only those rows.
+struct IndexScanIter {
+    rids: Vec<RecordId>,
+    pos: usize,
+}
+
+impl IndexScanIter {
+    fn new(rids: Vec<RecordId>) -> Self {
+        Self { rids, pos: 0 }
+    }
+}
+
+impl RowIterator for IndexScanIter {
+    fn next_row(&mut self, bpm: &mut BufferPoolManager) -> Result<Option<(RecordId, Tuple)>> {
+        while self.pos < self.rids.len() {
+            let rid = self.rids[self.pos];
+            self.pos += 1;
+
+            let page = bpm.fetch_page(rid.page_id)?;
+            let raw_opt = page.get_tuple(rid.slot_id)?.map(|s| s.to_vec());
+            bpm.unpin_page(rid.page_id, false)?;
+
+            if let Some(raw) = raw_opt {
+                let (tuple, _) = Tuple::from_bytes(&raw)?;
+                return Ok(Some((rid, tuple)));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// Filter operator wrapping any child `RowIterator`.
+struct FilterIter {
+    child: Box<dyn RowIterator>,
+    col_idx: usize,
+    op: CompareOp,
+    target: Value,
+}
+
+impl RowIterator for FilterIter {
+    fn next_row(&mut self, bpm: &mut BufferPoolManager) -> Result<Option<(RecordId, Tuple)>> {
+        while let Some((rid, tuple)) = self.child.next_row(bpm)? {
+            if eval_compare(&tuple.values[self.col_idx], &self.op, &self.target)? {
+                return Ok(Some((rid, tuple)));
+            }
+        }
+        Ok(None)
+    }
+}
+
+pub struct Database {
+    bpm: BufferPoolManager,
+    catalog: Catalog,
+}
+
+impl Database {
+    /// Open or create a FerrumDB `.fdb` database file on disk.
+    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
+        let disk = DiskManager::open(path)?;
+        let mut bpm = BufferPoolManager::new(DEFAULT_POOL_SIZE, disk)?;
+        let catalog = Catalog::load(&mut bpm)?;
+        Ok(Self { bpm, catalog })
+    }
+
+    /// Parse, plan, and execute a single SQL statement.
+    pub fn execute(&mut self, sql: &str) -> Result<QueryOutput> {
+        let stmt = Parser::parse_sql(sql)?;
+        match stmt {
+            Statement::CreateTable { table, columns } => self.exec_create_table(table, columns),
+            Statement::Insert { table, values } => self.exec_insert(table, values),
+            Statement::Select {
+                table,
+                columns,
+                where_clause,
+                order_by,
+                limit,
+            } => self.exec_select(table, columns, where_clause, order_by, limit),
+            Statement::Delete {
+                table,
+                where_clause,
+            } => self.exec_delete(table, where_clause),
+        }
+    }
+
+    pub fn list_tables(&self) -> Vec<&TableSchema> {
+        self.catalog.tables.values().collect()
+    }
+
+    pub fn flush(&mut self) -> Result<()> {
+        self.catalog.save(&mut self.bpm)?;
+        self.bpm.flush_all()
+    }
+
+    fn exec_create_table(
+        &mut self,
+        table: String,
+        columns: Vec<crate::sql::ast::ColumnDef>,
+    ) -> Result<QueryOutput> {
+        if self.catalog.tables.contains_key(&table) {
+            return Err(DbError::Execution(format!(
+                "Table '{table}' already exists"
+            )));
+        }
+        if columns.is_empty() {
+            return Err(DbError::Execution(
+                "Table must have at least one column".into(),
+            ));
+        }
+
+        let mut pk_index = None;
+        for (idx, col) in columns.iter().enumerate() {
+            if col.is_primary_key {
+                if pk_index.is_some() {
+                    return Err(DbError::Execution(
+                        "Multiple PRIMARY KEY columns are not supported".into(),
+                    ));
+                }
+                if col.data_type != DataType::Int {
+                    return Err(DbError::Execution(
+                        "PRIMARY KEY must be an INT column".into(),
+                    ));
+                }
+                let tree = BPlusTree::create(&mut self.bpm)?;
+                pk_index = Some((idx, tree.root_page_id));
+            }
+        }
+
+        let first_heap_page = self.bpm.new_page()?;
+        self.bpm.unpin_page(first_heap_page, true)?;
+
+        let schema = TableSchema {
+            name: table.clone(),
+            columns,
+            heap_pages: vec![first_heap_page],
+            pk_index,
+        };
+        self.catalog.tables.insert(table.clone(), schema);
+        self.catalog.save(&mut self.bpm)?;
+
+        Ok(QueryOutput::Message(format!("Table '{table}' created.")))
+    }
+
+    fn exec_insert(&mut self, table: String, values: Vec<Value>) -> Result<QueryOutput> {
+        let schema = self.catalog.get_table(&table)?.clone();
+        if values.len() != schema.columns.len() {
+            return Err(DbError::Execution(format!(
+                "Expected {} values, got {}",
+                schema.columns.len(),
+                values.len()
+            )));
+        }
+
+        // Validate column types
+        for (col, val) in schema.columns.iter().zip(values.iter()) {
+            let matches = matches!(
+                (&col.data_type, val),
+                (DataType::Int, Value::Int(_))
+                    | (DataType::Text, Value::Text(_))
+                    | (DataType::Bool, Value::Bool(_))
+            );
+            if !matches {
+                return Err(DbError::Execution(format!(
+                    "Type mismatch for column '{}': expected {:?}",
+                    col.name, col.data_type
+                )));
+            }
+        }
+
+        // Enforce primary key uniqueness if indexed
+        if let Some((pk_col_idx, root_pid)) = schema.pk_index {
+            if let Value::Int(pk_val) = values[pk_col_idx] {
+                let tree = BPlusTree::open(root_pid);
+                if tree.search(&mut self.bpm, pk_val)?.is_some() {
+                    return Err(DbError::Execution(format!(
+                        "Duplicate PRIMARY KEY value: {pk_val}"
+                    )));
+                }
+            }
+        }
+
+        let tuple_bytes = Tuple::new(values.clone()).to_bytes()?;
+
+        // Try inserting into the last heap page; allocate a new heap page if full.
+        let last_pid = *schema
+            .heap_pages
+            .last()
+            .ok_or_else(|| DbError::Storage("Table has no heap pages".into()))?;
+
+        let slot_opt = {
+            let page = self.bpm.fetch_page_mut(last_pid)?;
+            page.insert_tuple(&tuple_bytes)?
+        };
+        self.bpm.unpin_page(last_pid, slot_opt.is_some())?;
+
+        let rid = if let Some(slot_id) = slot_opt {
+            RecordId {
+                page_id: last_pid,
+                slot_id,
+            }
+        } else {
+            let new_pid = self.bpm.new_page()?;
+            let new_slot = {
+                let page = self.bpm.fetch_page_mut(new_pid)?;
+                page.insert_tuple(&tuple_bytes)?.ok_or_else(|| {
+                    DbError::Storage("Tuple too large to fit in a 4 KB page".into())
+                })?
+            };
+            self.bpm.unpin_page(new_pid, true)?; // unpin fetch_page_mut
+            self.bpm.unpin_page(new_pid, true)?; // unpin new_page
+            self.catalog
+                .get_table_mut(&table)?
+                .heap_pages
+                .push(new_pid);
+            self.catalog.save(&mut self.bpm)?;
+            RecordId {
+                page_id: new_pid,
+                slot_id: new_slot,
+            }
+        };
+
+        // Update B+Tree index (and save new root_page_id if the root split!)
+        if let Some((pk_col_idx, root_pid)) = schema.pk_index {
+            if let Value::Int(pk_val) = values[pk_col_idx] {
+                let mut tree = BPlusTree::open(root_pid);
+                tree.insert(&mut self.bpm, pk_val, rid)?;
+                if tree.root_page_id != root_pid {
+                    self.catalog.get_table_mut(&table)?.pk_index =
+                        Some((pk_col_idx, tree.root_page_id));
+                    self.catalog.save(&mut self.bpm)?;
+                }
+            }
+        }
+
+        Ok(QueryOutput::Message("1 row inserted.".into()))
+    }
+
+    fn exec_select(
+        &mut self,
+        table: String,
+        columns: SelectColumns,
+        where_clause: Option<WhereClause>,
+        order_by: Option<OrderBy>,
+        limit: Option<usize>,
+    ) -> Result<QueryOutput> {
+        let schema = self.catalog.get_table(&table)?.clone();
+        let plan = choose_scan_plan(&schema, where_clause.as_ref());
+        let plan_used = plan.label();
+
+        let mut iter = self.build_scan_iterator(&schema, &plan, where_clause.as_ref())?;
+        let mut matched_tuples = Vec::new();
+        while let Some((_, tuple)) = iter.next_row(&mut self.bpm)? {
+            matched_tuples.push(tuple);
+        }
+
+        // Optional ORDER BY
+        if let Some(ob) = order_by {
+            let col_idx = schema.column_index(&ob.column).ok_or_else(|| {
+                DbError::Execution(format!("Unknown column in ORDER BY: '{}'", ob.column))
+            })?;
+            matched_tuples.sort_by(|a, b| {
+                let ord = compare_values(&a.values[col_idx], &b.values[col_idx])
+                    .unwrap_or(Ordering::Equal);
+                if ob.descending {
+                    ord.reverse()
+                } else {
+                    ord
+                }
+            });
+        }
+
+        // Optional LIMIT
+        if let Some(n) = limit {
+            matched_tuples.truncate(n);
+        }
+
+        // Projection
+        let (out_cols, col_indices): (Vec<String>, Vec<usize>) = match columns {
+            SelectColumns::All => (
+                schema.columns.iter().map(|c| c.name.clone()).collect(),
+                (0..schema.columns.len()).collect(),
+            ),
+            SelectColumns::Named(names) => {
+                let mut idxs = Vec::with_capacity(names.len());
+                for name in &names {
+                    let idx = schema.column_index(name).ok_or_else(|| {
+                        DbError::Execution(format!("Unknown column '{name}' in table '{table}'"))
+                    })?;
+                    idxs.push(idx);
+                }
+                (names, idxs)
+            }
+        };
+
+        let rows = matched_tuples
+            .into_iter()
+            .map(|t| col_indices.iter().map(|&i| t.values[i].clone()).collect())
+            .collect();
+
+        Ok(QueryOutput::Rows {
+            columns: out_cols,
+            rows,
+            plan_used,
+        })
+    }
+
+    fn exec_delete(&mut self, table: String, where_clause: Option<WhereClause>) -> Result<QueryOutput> {
+        let schema = self.catalog.get_table(&table)?.clone();
+        let plan = choose_scan_plan(&schema, where_clause.as_ref());
+        let mut iter = self.build_scan_iterator(&schema, &plan, where_clause.as_ref())?;
+
+        let mut to_delete = Vec::new();
+        while let Some((rid, _)) = iter.next_row(&mut self.bpm)? {
+            to_delete.push(rid);
+        }
+
+        let mut deleted = 0usize;
+        for rid in to_delete {
+            let page = self.bpm.fetch_page_mut(rid.page_id)?;
+            if page.delete_tuple(rid.slot_id)? {
+                deleted += 1;
+            }
+            self.bpm.unpin_page(rid.page_id, true)?;
+        }
+
+        Ok(QueryOutput::Message(format!("{deleted} row(s) deleted.")))
+    }
+
+    fn build_scan_iterator(
+        &mut self,
+        schema: &TableSchema,
+        plan: &ScanPlan,
+        where_clause: Option<&WhereClause>,
+    ) -> Result<Box<dyn RowIterator>> {
+        match plan {
+            ScanPlan::IndexPointScan { root_page_id, key } => {
+                let tree = BPlusTree::open(*root_page_id);
+                let rids = match tree.search(&mut self.bpm, *key)? {
+                    Some(rid) => vec![rid],
+                    None => Vec::new(),
+                };
+                Ok(Box::new(IndexScanIter::new(rids)))
+            }
+            ScanPlan::IndexRangeScan {
+                root_page_id,
+                start_key,
+                end_key,
+            } => {
+                let tree = BPlusTree::open(*root_page_id);
+                let pairs = tree.range_scan(&mut self.bpm, *start_key, *end_key)?;
+                let rids = pairs.into_iter().map(|(_, rid)| rid).collect();
+                Ok(Box::new(IndexScanIter::new(rids)))
+            }
+            ScanPlan::SeqScan => {
+                let base: Box<dyn RowIterator> = Box::new(SeqScanIter::new(schema.heap_pages.clone()));
+                if let Some(wc) = where_clause {
+                    let col_idx = schema.column_index(&wc.column).ok_or_else(|| {
+                        DbError::Execution(format!("Unknown column in WHERE: '{}'", wc.column))
+                    })?;
+                    Ok(Box::new(FilterIter {
+                        child: base,
+                        col_idx,
+                        op: wc.op.clone(),
+                        target: wc.value.clone(),
+                    }))
+                } else {
+                    Ok(base)
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Database {
+    fn drop(&mut self) {
+        let _ = self.flush();
+    }
+}
+
+fn compare_values(a: &Value, b: &Value) -> Result<Ordering> {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => Ok(x.cmp(y)),
+        (Value::Text(x), Value::Text(y)) => Ok(x.cmp(y)),
+        (Value::Bool(x), Value::Bool(y)) => Ok(x.cmp(y)),
+        _ => Err(DbError::Execution(
+            "Cannot compare values of different types".into(),
+        )),
+    }
+}
+
+fn eval_compare(a: &Value, op: &CompareOp, b: &Value) -> Result<bool> {
+    let ord = compare_values(a, b)?;
+    Ok(match op {
+        CompareOp::Eq => ord == Ordering::Equal,
+        CompareOp::NotEq => ord != Ordering::Equal,
+        CompareOp::Lt => ord == Ordering::Less,
+        CompareOp::LtEq => ord != Ordering::Greater,
+        CompareOp::Gt => ord == Ordering::Greater,
+        CompareOp::GtEq => ord != Ordering::Less,
+    })
+}
