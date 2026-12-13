@@ -5,7 +5,9 @@
 //! - Format version (u32, 4 bytes)
 //! - Catalog root PageId (u32, 4 bytes)
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::{File, OpenOptions};
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
@@ -15,10 +17,75 @@ use crate::storage::page::{PageId, PAGE_SIZE};
 pub const MAGIC_BYTES: &[u8; 8] = b"FERRUMDB";
 pub const FORMAT_VERSION: u32 = 1;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct DiskManager {
     file: File,
     num_pages: u32,
 }
+
+#[cfg(target_arch = "wasm32")]
+pub struct DiskManager {
+    pages: Vec<[u8; PAGE_SIZE]>,
+    num_pages: u32,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl DiskManager {
+    pub fn open<P: AsRef<Path>>(_path: P) -> Result<Self> {
+        let mut header = [0u8; PAGE_SIZE];
+        header[0..8].copy_from_slice(MAGIC_BYTES);
+        header[8..12].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+        Ok(Self {
+            pages: vec![header],
+            num_pages: 1,
+        })
+    }
+
+    pub fn read_page(&mut self, page_id: PageId, buf: &mut [u8; PAGE_SIZE]) -> Result<()> {
+        if page_id >= self.num_pages {
+            return Err(DbError::Storage(format!(
+                "PageId {page_id} out of range (num_pages={})",
+                self.num_pages
+            )));
+        }
+        buf.copy_from_slice(&self.pages[page_id as usize]);
+        Ok(())
+    }
+
+    pub fn write_page(&mut self, page_id: PageId, buf: &[u8; PAGE_SIZE]) -> Result<()> {
+        if page_id as usize >= self.pages.len() {
+            self.pages.resize(page_id as usize + 1, [0u8; PAGE_SIZE]);
+        }
+        self.pages[page_id as usize].copy_from_slice(buf);
+        Ok(())
+    }
+
+    pub fn allocate_page(&mut self) -> Result<PageId> {
+        let page_id = self.num_pages;
+        self.num_pages += 1;
+        self.pages.push([0u8; PAGE_SIZE]);
+        Ok(page_id)
+    }
+
+    pub fn num_pages(&self) -> u32 {
+        self.num_pages
+    }
+
+    pub fn catalog_page_id(&mut self) -> Result<PageId> {
+        let mut header = [0u8; PAGE_SIZE];
+        self.read_page(0, &mut header)?;
+        Ok(u32::from_le_bytes(header[12..16].try_into().unwrap()))
+    }
+
+    pub fn set_catalog_page_id(&mut self, page_id: PageId) -> Result<()> {
+        let mut header = [0u8; PAGE_SIZE];
+        self.read_page(0, &mut header)?;
+        header[12..16].copy_from_slice(&page_id.to_le_bytes());
+        self.write_page(0, &header)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 
 impl DiskManager {
     /// Open an existing `.fdb` file (verifying magic bytes!) or create a new one with Page 0 header.

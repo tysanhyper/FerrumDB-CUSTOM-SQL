@@ -48,10 +48,18 @@ A disk-backed, B+Tree-indexed relational SQL database engine built from scratch 
 cargo test
 ```
 
-### Run Interactive SQL Shell
+### Run Interactive SQL Shell (Native CLI)
 ```bash
 cargo run -- my_database.fdb
 ```
+
+### Run WebAssembly SQL Playground (Vercel-Ready)
+```bash
+cargo build --lib --target wasm32-unknown-unknown --release
+cp target/wasm32-unknown-unknown/release/ferrumdb.wasm web/ferrumdb.wasm
+python3 -m http.server 8080 --directory web
+```
+Deploy directly to **Vercel** (configured via `vercel.json` to serve `web/` with `application/wasm` headers).
 
 Example session:
 ```sql

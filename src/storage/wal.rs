@@ -9,16 +9,52 @@
 //! On crash + reopen, `Wal::read_records()` replays all intact records and
 //! safely stops if a torn/corrupted tail record is encountered.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::{File, OpenOptions};
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 
+#[cfg(target_arch = "wasm32")]
+pub struct Wal {
+    path: PathBuf,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Wal {
+    pub fn path_for(db_path: &Path) -> PathBuf {
+        let mut os = db_path.as_os_str().to_os_string();
+        os.push(".wal");
+        PathBuf::from(os)
+    }
+    pub fn open(db_path: &Path) -> Result<Self> {
+        Ok(Self {
+            path: Self::path_for(db_path),
+        })
+    }
+    pub fn append(&mut self, _sql: &str) -> Result<()> {
+        Ok(())
+    }
+    pub fn read_records(&mut self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+    pub fn truncate(&mut self) -> Result<()> {
+        Ok(())
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Wal {
     path: PathBuf,
     file: File,
 }
+
+#[cfg(not(target_arch = "wasm32"))]
 
 impl Wal {
     /// Derive the `.wal` path for a given `.fdb` database path (e.g., `app.fdb` -> `app.fdb.wal`).

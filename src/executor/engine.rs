@@ -162,10 +162,13 @@ impl Database {
     /// Open or create a FerrumDB `.fdb` database file on disk, replaying any uncommitted WAL records.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path_ref = path.as_ref();
-        let undo_path = Self::undo_path_for(path_ref);
-        // If a `.undo` snapshot exists on startup, a crash occurred mid-transaction before COMMIT.
-        if undo_path.exists() {
-            std::fs::rename(&undo_path, path_ref)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let undo_path = Self::undo_path_for(path_ref);
+            // If a `.undo` snapshot exists on startup, a crash occurred mid-transaction before COMMIT.
+            if undo_path.exists() {
+                std::fs::rename(&undo_path, path_ref)?;
+            }
         }
 
         let disk = DiskManager::open(path_ref)?;
@@ -252,8 +255,11 @@ impl Database {
             ));
         }
         self.flush()?;
-        let undo_path = Self::undo_path_for(&self.db_path);
-        std::fs::copy(&self.db_path, &undo_path)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let undo_path = Self::undo_path_for(&self.db_path);
+            std::fs::copy(&self.db_path, &undo_path)?;
+        }
         self.in_tx = true;
         self.tx_log.clear();
         Ok(QueryOutput::Message("Transaction started.".into()))
@@ -269,9 +275,12 @@ impl Database {
         }
         self.in_tx = false;
         self.flush()?;
-        let undo_path = Self::undo_path_for(&self.db_path);
-        if undo_path.exists() {
-            let _ = std::fs::remove_file(undo_path);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let undo_path = Self::undo_path_for(&self.db_path);
+            if undo_path.exists() {
+                let _ = std::fs::remove_file(undo_path);
+            }
         }
         Ok(QueryOutput::Message("Transaction committed.".into()))
     }
@@ -282,15 +291,22 @@ impl Database {
         }
         self.in_tx = false;
         self.tx_log.clear();
-        let undo_path = Self::undo_path_for(&self.db_path);
-        if undo_path.exists() {
-            std::fs::rename(&undo_path, &self.db_path)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let undo_path = Self::undo_path_for(&self.db_path);
+            if undo_path.exists() {
+                std::fs::rename(&undo_path, &self.db_path)?;
+            }
+            let disk = DiskManager::open(&self.db_path)?;
+            self.bpm = BufferPoolManager::new(DEFAULT_POOL_SIZE, disk)?;
+            self.catalog = Catalog::load(&mut self.bpm)?;
+            self.wal.truncate()?;
+            return Ok(QueryOutput::Message("Transaction rolled back.".into()));
         }
-        let disk = DiskManager::open(&self.db_path)?;
-        self.bpm = BufferPoolManager::new(DEFAULT_POOL_SIZE, disk)?;
-        self.catalog = Catalog::load(&mut self.bpm)?;
-        self.wal.truncate()?;
-        Ok(QueryOutput::Message("Transaction rolled back.".into()))
+        #[cfg(target_arch = "wasm32")]
+        Err(DbError::Execution(
+            "ROLLBACK requires native file-backed storage".into(),
+        ))
     }
 
     pub fn list_tables(&self) -> Vec<&TableSchema> {

@@ -7,3 +7,5 @@ pub mod index;
 pub mod planner;
 pub mod sql;
 pub mod storage;
+#[cfg(target_arch = "wasm32")]
+pub mod wasm;

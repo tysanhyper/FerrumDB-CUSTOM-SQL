@@ -1,0 +1,11 @@
+{
+  "outputDirectory": "web",
+  "headers": [
+    {
+      "source": "/ferrumdb.wasm",
+      "headers": [
+        { "key": "Content-Type", "value": "application/wasm" }
+      ]
+    }
+  ]
+}

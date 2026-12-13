@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FerrumDB — Live SQL Engine in WebAssembly</title>
+  <style>
+    :root {
+      --bg: #0c0e12;
+      --panel: #13161c;
+      --panel-alt: #191d25;
+      --border: #262b36;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #e07a38;
+      --accent-soft: rgba(224, 122, 56, 0.14);
+      --green: #3fb950;
+      --green-soft: rgba(63, 185, 80, 0.14);
+      --blue: #58a6ff;
+      --blue-soft: rgba(88, 166, 255, 0.14);
+      --red: #f85149;
+      --red-soft: rgba(248, 81, 73, 0.14);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--panel);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 15px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .subtitle {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .header-links {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 12px;
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      color: var(--muted);
+      text-decoration: none;
+    }
+    .pill.ready {
+      color: var(--green);
+      border-color: rgba(63, 185, 80, 0.4);
+      background: var(--green-soft);
+    }
+    .pill:hover { border-color: var(--accent); color: var(--text); }
+
+    main {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 860px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel-alt);
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .sidebar { display: flex; flex-direction: column; gap: 16px; }
+    .schema-list, .preset-list {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .schema-item {
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .schema-name {
+      color: var(--accent);
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+    }
+    .schema-cols { color: var(--muted); margin-top: 4px; word-break: break-word; }
+
+    button {
+      font-family: var(--sans);
+      cursor: pointer;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      color: var(--text);
+      padding: 8px 12px;
+      font-size: 13px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    button:hover { border-color: var(--accent); }
+    .preset-btn {
+      text-align: left;
+      font-size: 12px;
+      padding: 8px 10px;
+      background: var(--bg);
+    }
+    .preset-btn strong { display: block; color: var(--text); margin-bottom: 2px; }
+    .preset-btn span { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+
+    .workspace { display: flex; flex-direction: column; gap: 16px; }
+    textarea {
+      width: 100%;
+      min-height: 130px;
+      background: var(--bg);
+      color: var(--text);
+      border: none;
+      padding: 14px;
+      font-family: var(--mono);
+      font-size: 13.5px;
+      resize: vertical;
+      outline: none;
+    }
+    .editor-bar {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .hint { font-size: 12px; color: var(--muted); }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #0c0e12;
+      font-weight: 600;
+    }
+    .btn-primary:hover { opacity: 0.92; }
+    .btn-danger { color: var(--red); }
+
+    .output-body { padding: 14px; overflow-x: auto; }
+    .meta-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+    .badge {
+      padding: 3px 8px;
+      border-radius: 5px;
+      font-weight: 600;
+    }
+    .badge-index { background: var(--green-soft); color: var(--green); }
+    .badge-join { background: var(--blue-soft); color: var(--blue); }
+    .badge-seq { background: var(--accent-soft); color: var(--accent); }
+    .badge-err { background: var(--red-soft); color: var(--red); }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      background: var(--panel-alt);
+    }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+    .msg-box {
+      font-family: var(--mono);
+      font-size: 13px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">Fe</div>
+      <div>
+        <h1>FerrumDB SQL Playground</h1>
+        <div class="subtitle">Custom Rust SQL Engine (4 KB Slotted Pages · Buffer Pool · B+Tree · Hash Join) running in WebAssembly</div>
+      </div>
+    </div>
+    <div class="header-links">
+      <span id="status-pill" class="pill">Loading WASM…</span>
+      <a class="pill" href="https://github.com/tysanhyper/FerrumDB-CUSTOM-SQL" target="_blank" rel="noreferrer">GitHub Repo ↗</a>
+    </div>
+  </header>
+
+  <main>
+    <aside class="sidebar">
+      <div class="card">
+        <div class="card-header">
+          <span>Demo Scenarios</span>
+          <button id="reset-btn" class="btn-danger" style="padding:2px 8px;font-size:11px;">Reset DB</button>
+        </div>
+        <div class="preset-list">
+          <button class="preset-btn" data-sql="CREATE TABLE users (id INT PRIMARY KEY, name TEXT, active BOOL);
+CREATE TABLE orders (oid INT PRIMARY KEY, user_id INT, amount INT);
+INSERT INTO users VALUES (1, 'Alice', true);
+INSERT INTO users VALUES (2, 'Bob', false);
+INSERT INTO users VALUES (3, 'Charlie', true);
+INSERT INTO orders VALUES (100, 1, 50);
+INSERT INTO orders VALUES (101, 1, 120);
+INSERT INTO orders VALUES (102, 3, 75);">
+            <strong>1. Seed Demo Tables</strong>
+            <span>CREATE + INSERT users &amp; orders</span>
+          </button>
+          <button class="preset-btn" data-sql="SELECT * FROM users WHERE id = 2;">
+            <strong>2. B+Tree IndexScan</strong>
+            <span>O(log N) PRIMARY KEY lookup</span>
+          </button>
+          <button class="preset-btn" data-sql="SELECT name FROM users WHERE active = true AND (id = 1 OR id = 3);">
+            <strong>3. SeqScan + AND/OR</strong>
+            <span>Compound boolean filter</span>
+          </button>
+          <button class="preset-btn" data-sql="SELECT users.name, orders.amount FROM users INNER JOIN orders ON users.id = orders.user_id ORDER BY orders.amount DESC;">
+            <strong>4. O(N+M) Hash Join</strong>
+            <span>INNER JOIN + ORDER BY</span>
+          </button>
+          <button class="preset-btn" id="bench-btn">
+            <strong>5. Live 2,000-Row Benchmark</strong>
+            <span>Compare SeqScan vs B+Tree IndexScan</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><span>Catalog Schema</span></div>
+        <div id="schema-list" class="schema-list">
+          <div class="hint">No tables yet. Click "1. Seed Demo Tables" to start.</div>
+        </div>
+      </div>
+    </aside>
+
+    <section class="workspace">
+      <div class="card">
+        <div class="card-header">
+          <span>SQL Query Editor</span>
+          <span class="hint">Separate multiple statements with ;</span>
+        </div>
+        <textarea id="sql-input" spellcheck="false">SELECT * FROM users WHERE id = 2;</textarea>
+        <div class="editor-bar">
+          <span class="hint">Shortcut: Ctrl + Enter (or Cmd + Enter)</span>
+          <button id="run-btn" class="btn-primary">Run SQL ▶</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><span>Query Result</span></div>
+        <div id="output" class="output-body">
+          <div class="hint">Run a SQL query above to see results, execution plan, and latency.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const STORAGE_KEY = "ferrumdb_wasm_history_v1";
+    let wasm = null;
+    const decoder = new TextDecoder();
+    const encoder = new TextEncoder();
+
+    function readWasmString(ptr) {
+      const mem = new DataView(wasm.memory.buffer);
+      const len = mem.getUint32(ptr, true);
+      const bytes = new Uint8Array(wasm.memory.buffer, ptr + 4, len);
+      return decoder.decode(bytes);
+    }
+
+    function execRaw(sql) {
+      const bytes = encoder.encode(sql);
+      const ptr = wasm.ferrum_alloc(bytes.length);
+      new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+      const resPtr = wasm.ferrum_exec(ptr, bytes.length);
+      wasm.ferrum_free(ptr, bytes.length);
+      return JSON.parse(readWasmString(resPtr));
+    }
+
+    function refreshSchema() {
+      const ptr = wasm.ferrum_tables();
+      const tables = JSON.parse(readWasmString(ptr));
+      const el = document.getElementById("schema-list");
+      if (!tables.length) {
+        el.innerHTML = '<div class="hint">No tables yet. Click "1. Seed Demo Tables" to start.</div>';
+        return;
+      }
+      el.innerHTML = tables.map(t => `
+        <div class="schema-item">
+          <div class="schema-name"><span>${escapeHtml(t.name)}</span><span>${t.pages}p</span></div>
+          <div class="schema-cols">${escapeHtml(t.columns)}</div>
+        </div>
+      `).join("");
+    }
+
+    function splitStatements(text) {
+      return text.split(";").map(s => s.trim()).filter(Boolean).map(s => s + ";");
+    }
+
+    function runStatements(sqlText, saveToHistory = true) {
+      if (!wasm) return;
+      const stmts = splitStatements(sqlText);
+      if (!stmts.length) return;
+
+      const t0 = performance.now();
+      let lastRes = null;
+      const messages = [];
+
+      for (const stmt of stmts) {
+        const res = execRaw(stmt);
+        lastRes = res;
+        if (!res.ok) {
+          renderError(res.error, performance.now() - t0);
+          refreshSchema();
+          return;
+        }
+        if (saveToHistory && !/^\s*SELECT\b/i.test(stmt)) {
+          const hist = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+          hist.push(stmt);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(hist));
+        }
+        if (res.type === "message") messages.push(res.message);
+      }
+
+      const elapsed = performance.now() - t0;
+      if (lastRes.type === "rows") {
+        renderRows(lastRes, elapsed);
+      } else {
+        renderMessage(messages.join("\n"), elapsed);
+      }
+      refreshSchema();
+    }
+
+    function renderRows(res, ms) {
+      const badgeClass = res.plan.includes("IndexScan")
+        ? "badge-index"
+        : res.plan.includes("HashJoin")
+          ? "badge-join"
+          : "badge-seq";
+      const header = res.columns.map(c => `<th>${escapeHtml(c)}</th>`).join("");
+      const body = res.rows.map(r =>
+        `<tr>${r.map(v => `<td>${escapeHtml(String(v))}</td>`).join("")}</tr>`
+      ).join("");
+      document.getElementById("output").innerHTML = `
+        <div class="meta-bar">
+          <span class="badge ${badgeClass}">${escapeHtml(res.plan)}</span>
+          <span>${res.rows.length} row(s)</span>
+          <span>${ms.toFixed(2)} ms</span>
+        </div>
+        <table><thead><tr>${header}</tr></thead><tbody>${body || '<tr><td colspan="99" class="hint">(0 rows)</td></tr>'}</tbody></table>
+      `;
+    }
+
+    function renderMessage(msg, ms) {
+      document.getElementById("output").innerHTML = `
+        <div class="meta-bar">
+          <span class="badge badge-index">OK</span>
+          <span>${ms.toFixed(2)} ms</span>
+        </div>
+        <div class="msg-box">${escapeHtml(msg).replace(/\n/g, "<br>")}</div>
+      `;
+    }
+
+    function renderError(err, ms) {
+      document.getElementById("output").innerHTML = `
+        <div class="meta-bar">
+          <span class="badge badge-err">ERROR</span>
+          <span>${ms.toFixed(2)} ms</span>
+        </div>
+        <div class="msg-box" style="color:var(--red)">${escapeHtml(err)}</div>
+      `;
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    async function init() {
+      const resp = await fetch("/ferrumdb.wasm");
+      const { instance } = await WebAssembly.instantiateStreaming(resp);
+      wasm = instance.exports;
+      wasm.ferrum_init();
+
+      const hist = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      for (const stmt of hist) execRaw(stmt);
+      refreshSchema();
+
+      const pill = document.getElementById("status-pill");
+      pill.textContent = "WASM Ready";
+      pill.classList.add("ready");
+    }
+
+    document.getElementById("run-btn").addEventListener("click", () => {
+      runStatements(document.getElementById("sql-input").value);
+    });
+
+    document.getElementById("sql-input").addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        runStatements(e.target.value);
+      }
+    });
+
+    document.querySelectorAll(".preset-btn[data-sql]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const sql = btn.getAttribute("data-sql");
+        document.getElementById("sql-input").value = sql;
+        runStatements(sql);
+      });
+    });
+
+    document.getElementById("bench-btn").addEventListener("click", () => {
+      if (!wasm) return;
+      wasm.ferrum_init();
+      localStorage.removeItem(STORAGE_KEY);
+      execRaw("CREATE TABLE bench (id INT PRIMARY KEY, score INT);");
+      const tIns = performance.now();
+      for (let i = 1; i <= 2000; i++) {
+        execRaw(`INSERT INTO bench VALUES (${i}, ${i});`);
+      }
+      const insMs = performance.now() - tIns;
+
+      const tSeq = performance.now();
+      const seqRes = execRaw("SELECT id FROM bench WHERE score = 1950;");
+      const seqMs = performance.now() - tSeq;
+
+      const tIdx = performance.now();
+      const idxRes = execRaw("SELECT id FROM bench WHERE id = 1950;");
+      const idxMs = performance.now() - tIdx;
+
+      const speedup = (seqMs / Math.max(idxMs, 0.001)).toFixed(1);
+      refreshSchema();
+      renderMessage(
+        `2,000-Row In-Browser WASM Benchmark:\n` +
+        `• Bulk Insert (with B+Tree): ${insMs.toFixed(1)} ms\n` +
+        `• ${seqRes.plan} (WHERE score = 1950): ${seqMs.toFixed(3)} ms\n` +
+        `• ${idxRes.plan} (WHERE id = 1950): ${idxMs.toFixed(3)} ms\n` +
+        `• Speedup: ${speedup}x faster with B+Tree IndexScan`,
+        insMs + seqMs + idxMs
+      );
+    });
+
+    document.getElementById("reset-btn").addEventListener("click", () => {
+      if (!wasm) return;
+      localStorage.removeItem(STORAGE_KEY);
+      wasm.ferrum_init();
+      refreshSchema();
+      renderMessage("Database reset to empty state.", 0.1);
+    });
+
+    init().catch(err => renderError("Failed to load WASM: " + err, 0));
+  </script>
+</body>
+</html>
