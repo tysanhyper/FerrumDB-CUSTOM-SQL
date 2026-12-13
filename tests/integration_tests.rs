@@ -148,3 +148,47 @@ fn inner_join_hash_join_works() {
     }
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn wal_recovers_unflushed_writes_after_simulated_crash() {
+    let path = temp_db_path("wal_crash");
+    let wal_path = ferrumdb::storage::wal::Wal::path_for(&path);
+
+    {
+        let mut db = Database::open(&path).unwrap();
+        db.execute("CREATE TABLE accounts (id INT PRIMARY KEY, owner TEXT, balance INT);")
+            .unwrap();
+        db.execute("INSERT INTO accounts VALUES (1, 'Alice', 100);")
+            .unwrap();
+        db.execute("INSERT INTO accounts VALUES (2, 'Bob', 200);")
+            .unwrap();
+        db.execute("UPDATE accounts SET balance = 250 WHERE id = 2;")
+            .unwrap();
+
+        // Simulate sudden process crash (`kill -9` / power loss):
+        // Drop is NEVER called, so dirty heap & B+Tree pages in RAM are lost!
+        std::mem::forget(db);
+    }
+
+    // Reopen database -> WAL must replay all 4 statements automatically!
+    {
+        let mut db = Database::open(&path).unwrap();
+        let out = db
+            .execute("SELECT id, owner, balance FROM accounts ORDER BY id ASC;")
+            .unwrap();
+        assert_eq!(
+            out,
+            QueryOutput::Rows {
+                columns: vec!["id".into(), "owner".into(), "balance".into()],
+                rows: vec![
+                    vec![Value::Int(1), Value::Text("Alice".into()), Value::Int(100)],
+                    vec![Value::Int(2), Value::Text("Bob".into()), Value::Int(250)],
+                ],
+                plan_used: "SeqScan (Full Table)",
+            }
+        );
+    }
+
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(wal_path);
+}

@@ -28,7 +28,8 @@ A disk-backed, B+Tree-indexed relational SQL database engine built from scratch 
 - **Buffer Pool Manager (`src/storage/buffer_pool.rs`)**: In-memory page frame cache with `pin_count` tracking, dirty-page writeback, and LRU eviction.
 - **B+Tree Index (`src/index/btree.rs`)**: Disk-backed B+Tree stored in 4 KB pages supporting $O(\log N)$ point lookups, linked-leaf range scans, and automatic leaf/internal/root node splits.
 - **SQL Frontend (`src/sql/`)**: Hand-written Lexer, AST, and Recursive-Descent Parser supporting `CREATE TABLE`, `INSERT`, `SELECT` (`WHERE`, `ORDER BY`, `LIMIT`), `UPDATE`, and `DELETE`.
-- **Catalog, Planner & Volcano Executor (`src/catalog/`, `src/planner/`, `src/executor/engine.rs`)**: Persisted table/index metadata, rule-based `IndexScan` vs `SeqScan` selection, and pull-based row iterators.
+- **Catalog, Planner & Volcano Executor (`src/catalog/`, `src/planner/`, `src/executor/engine.rs`)**: Persisted table/index metadata, rule-based `IndexScan` vs `SeqScan` selection, $O(N+M)$ Hash Join, and pull-based row iterators.
+- **Write-Ahead Log (`src/storage/wal.rs`)**: Checksummed append-only WAL (`<db>.wal`) with `fsync` durability and automatic crash recovery on startup.
 
 ## Benchmark (`cargo run --release --example bench`)
 
@@ -76,4 +77,4 @@ ferrumdb> SELECT * FROM users WHERE id = 1;
 - [x] System Catalog, Rule-based Planner (`SeqScan` vs `IndexScan`), Volcano Executor & Interactive REPL
 - [x] `UPDATE` support & 10k-row `SeqScan` vs `B+Tree IndexScan` benchmark
 - [x] `INNER JOIN` (`O(N+M)` Hash Join) & `AND`/`OR` boolean expressions
-- [ ] Write-Ahead Log (WAL) for crash recovery
+- [x] Write-Ahead Log (WAL) with FNV-1a checksums & crash recovery

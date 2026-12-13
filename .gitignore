@@ -4,6 +4,7 @@ Cargo.lock
 
 # Local database files
 *.fdb
+*.wal
 *.db
 
 # Personal study notes & workspace memory (excluded from public repo)

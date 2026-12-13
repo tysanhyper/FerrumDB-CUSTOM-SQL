@@ -15,6 +15,7 @@ use crate::sql::parser::Parser;
 use crate::storage::buffer_pool::BufferPoolManager;
 use crate::storage::disk::DiskManager;
 use crate::storage::page::PageId;
+use crate::storage::wal::Wal;
 
 const DEFAULT_POOL_SIZE: usize = 64;
 
@@ -145,20 +146,48 @@ impl RowIterator for FilterIter {
 pub struct Database {
     bpm: BufferPoolManager,
     catalog: Catalog,
+    wal: Wal,
 }
 
 impl Database {
-    /// Open or create a FerrumDB `.fdb` database file on disk.
+    /// Open or create a FerrumDB `.fdb` database file on disk, replaying any uncommitted WAL records.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let disk = DiskManager::open(path)?;
+        let path_ref = path.as_ref();
+        let disk = DiskManager::open(path_ref)?;
         let mut bpm = BufferPoolManager::new(DEFAULT_POOL_SIZE, disk)?;
         let catalog = Catalog::load(&mut bpm)?;
-        Ok(Self { bpm, catalog })
+        let mut wal = Wal::open(path_ref)?;
+        let pending_wal = wal.read_records()?;
+
+        let mut db = Self { bpm, catalog, wal };
+        if !pending_wal.is_empty() {
+            for sql in pending_wal {
+                // Replay idempotently without re-appending to WAL
+                match db.execute_internal(&sql, false) {
+                    Ok(_) => {}
+                    Err(DbError::Execution(msg))
+                        if msg.contains("already exists")
+                            || msg.contains("Duplicate PRIMARY KEY") => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            db.flush()?;
+        }
+        Ok(db)
     }
 
     /// Parse, plan, and execute a single SQL statement.
     pub fn execute(&mut self, sql: &str) -> Result<QueryOutput> {
+        self.execute_internal(sql, true)
+    }
+
+    fn execute_internal(&mut self, sql: &str, log_wal: bool) -> Result<QueryOutput> {
         let stmt = Parser::parse_sql(sql)?;
+        let is_mutation = !matches!(stmt, Statement::Select { .. });
+        if log_wal && is_mutation {
+            self.wal.append(sql)?;
+        }
+
         match stmt {
             Statement::CreateTable { table, columns } => self.exec_create_table(table, columns),
             Statement::Insert { table, values } => self.exec_insert(table, values),
@@ -189,7 +218,9 @@ impl Database {
 
     pub fn flush(&mut self) -> Result<()> {
         self.catalog.save(&mut self.bpm)?;
-        self.bpm.flush_all()
+        self.bpm.flush_all()?;
+        self.wal.truncate()?;
+        Ok(())
     }
 
     fn exec_create_table(
@@ -236,7 +267,7 @@ impl Database {
             pk_index,
         };
         self.catalog.tables.insert(table.clone(), schema);
-        self.catalog.save(&mut self.bpm)?;
+        self.flush()?;
 
         Ok(QueryOutput::Message(format!("Table '{table}' created.")))
     }
