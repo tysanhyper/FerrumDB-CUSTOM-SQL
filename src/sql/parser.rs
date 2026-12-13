@@ -101,6 +101,11 @@ impl Parser {
                 self.advance()?;
                 Ok(Statement::Rollback)
             }
+            Some(Token::Show) => {
+                self.advance()?;
+                self.expect(&Token::Tables)?;
+                Ok(Statement::ShowTables)
+            }
             Some(other) => Err(DbError::Syntax(format!(
                 "Unexpected start of statement: {other:?}"
             ))),

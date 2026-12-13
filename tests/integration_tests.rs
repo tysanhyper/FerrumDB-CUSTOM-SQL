@@ -97,6 +97,26 @@ fn end_to_end_sql_index_scan_and_persistence() {
             }
         );
 
+        let show = db.execute("SHOW TABLES;").unwrap();
+        assert_eq!(
+            show,
+            QueryOutput::Rows {
+                columns: vec![
+                    "table_name".into(),
+                    "columns".into(),
+                    "heap_pages".into(),
+                    "indexed_pk".into(),
+                ],
+                rows: vec![vec![
+                    Value::Text("users".into()),
+                    Value::Text("id INT PRIMARY KEY, name TEXT, active BOOL".into()),
+                    Value::Int(1),
+                    Value::Text("id".into()),
+                ]],
+                plan_used: "Catalog Lookup",
+            }
+        );
+
         // Deleted key must not return a row even via IndexScan!
         let gone = db.execute("SELECT name FROM users WHERE id = 5;").unwrap();
         assert_eq!(

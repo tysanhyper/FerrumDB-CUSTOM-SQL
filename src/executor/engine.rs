@@ -210,7 +210,11 @@ impl Database {
         let stmt = Parser::parse_sql(sql)?;
         let is_dml_or_ddl = !matches!(
             stmt,
-            Statement::Select { .. } | Statement::Begin | Statement::Commit | Statement::Rollback
+            Statement::Select { .. }
+                | Statement::ShowTables
+                | Statement::Begin
+                | Statement::Commit
+                | Statement::Rollback
         );
 
         if log_wal && is_dml_or_ddl {
@@ -225,6 +229,7 @@ impl Database {
             Statement::Begin => self.exec_begin(),
             Statement::Commit => self.exec_commit(),
             Statement::Rollback => self.exec_rollback(),
+            Statement::ShowTables => self.exec_show_tables(),
             Statement::CreateTable { table, columns } => self.exec_create_table(table, columns),
             Statement::Insert { table, values } => self.exec_insert(table, values),
             Statement::Select {
@@ -307,6 +312,51 @@ impl Database {
         Err(DbError::Execution(
             "ROLLBACK requires native file-backed storage".into(),
         ))
+    }
+
+    fn exec_show_tables(&self) -> Result<QueryOutput> {
+        let mut tables: Vec<&TableSchema> = self.catalog.tables.values().collect();
+        tables.sort_by(|a, b| a.name.cmp(&b.name));
+
+        let rows = tables
+            .into_iter()
+            .map(|t| {
+                let cols: Vec<String> = t
+                    .columns
+                    .iter()
+                    .map(|c| {
+                        let pk = if c.is_primary_key { " PRIMARY KEY" } else { "" };
+                        format!(
+                            "{} {}{}",
+                            c.name,
+                            TableSchema::column_type_name(&c.data_type),
+                            pk
+                        )
+                    })
+                    .collect();
+                let pk_col = match t.pk_index {
+                    Some((idx, _)) => t.columns[idx].name.clone(),
+                    None => "none".to_string(),
+                };
+                vec![
+                    Value::Text(t.name.clone()),
+                    Value::Text(cols.join(", ")),
+                    Value::Int(t.heap_pages.len() as i64),
+                    Value::Text(pk_col),
+                ]
+            })
+            .collect();
+
+        Ok(QueryOutput::Rows {
+            columns: vec![
+                "table_name".into(),
+                "columns".into(),
+                "heap_pages".into(),
+                "indexed_pk".into(),
+            ],
+            rows,
+            plan_used: "Catalog Lookup",
+        })
     }
 
     pub fn list_tables(&self) -> Vec<&TableSchema> {

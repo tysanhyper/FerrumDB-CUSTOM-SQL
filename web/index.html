@@ -3,221 +3,371 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FerrumDB — Live SQL Engine in WebAssembly</title>
+  <title>FerrumDB — Relational SQL Engine in Rust &amp; WebAssembly</title>
   <style>
     :root {
-      --bg: #0c0e12;
-      --panel: #13161c;
-      --panel-alt: #191d25;
-      --border: #262b36;
-      --text: #e6edf3;
-      --muted: #8b949e;
-      --accent: #e07a38;
-      --accent-soft: rgba(224, 122, 56, 0.14);
-      --green: #3fb950;
-      --green-soft: rgba(63, 185, 80, 0.14);
-      --blue: #58a6ff;
-      --blue-soft: rgba(88, 166, 255, 0.14);
-      --red: #f85149;
-      --red-soft: rgba(248, 81, 73, 0.14);
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --bg: #FBFBFA;
+      --surface: #FFFFFF;
+      --surface-muted: #F7F6F3;
+      --border: #EAEAEA;
+      --border-strong: #D6D5D0;
+      --text: #111111;
+      --text-secondary: #4A4A48;
+      --muted: #787774;
+
+      --pastel-green-bg: #EDF3EC;
+      --pastel-green-fg: #346538;
+      --pastel-blue-bg: #E1F3FE;
+      --pastel-blue-fg: #1F6C9F;
+      --pastel-yellow-bg: #FBF3DB;
+      --pastel-yellow-fg: #956400;
+      --pastel-red-bg: #FDEBEC;
+      --pastel-red-fg: #9F2F2D;
+
+      --sans: 'SF Pro Display', 'Geist Sans', 'Helvetica Neue', -apple-system, BlinkMacSystemFont, sans-serif;
+      --serif: 'Newsreader', 'Lyon Text', 'Georgia', serif;
+      --mono: 'Geist Mono', 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     }
+
     * { box-sizing: border-box; }
+
     body {
       margin: 0;
       background: var(--bg);
       color: var(--text);
       font-family: var(--sans);
-      line-height: 1.5;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
     }
-    header {
+
+    .topbar {
+      background: var(--surface);
       border-bottom: 1px solid var(--border);
-      padding: 16px 24px;
+      padding: 14px 28px;
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      background: var(--panel);
+      gap: 16px;
+      flex-wrap: wrap;
     }
+
     .brand {
       display: flex;
-      align-items: center;
-      gap: 12px;
+      align-items: baseline;
+      gap: 14px;
+      flex-wrap: wrap;
     }
-    .logo {
-      width: 34px;
-      height: 34px;
-      border-radius: 8px;
-      background: var(--accent-soft);
-      border: 1px solid var(--accent);
-      color: var(--accent);
-      display: grid;
-      place-items: center;
-      font-family: var(--mono);
-      font-weight: 700;
-      font-size: 15px;
-    }
-    h1 {
+
+    .brand-title {
+      font-family: var(--serif);
+      font-size: 24px;
+      font-weight: 500;
+      letter-spacing: -0.025em;
+      line-height: 1.1;
       margin: 0;
-      font-size: 18px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
+      color: var(--text);
     }
-    .subtitle {
+
+    .brand-sub {
       font-size: 13px;
       color: var(--muted);
     }
-    .header-links {
+
+    .topbar-meta {
       display: flex;
       align-items: center;
       gap: 10px;
-      font-size: 13px;
     }
-    .pill {
-      padding: 4px 10px;
-      border-radius: 999px;
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 9999px;
       font-family: var(--mono);
-      font-size: 12px;
-      border: 1px solid var(--border);
-      background: var(--panel-alt);
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      background: var(--surface-muted);
       color: var(--muted);
-      text-decoration: none;
-    }
-    .pill.ready {
-      color: var(--green);
-      border-color: rgba(63, 185, 80, 0.4);
-      background: var(--green-soft);
-    }
-    .pill:hover { border-color: var(--accent); color: var(--text); }
-
-    main {
-      max-width: 1200px;
-      margin: 0 auto;
-      padding: 20px 24px 48px;
-      display: grid;
-      grid-template-columns: 280px 1fr;
-      gap: 20px;
-    }
-    @media (max-width: 860px) {
-      main { grid-template-columns: 1fr; }
-    }
-
-    .card {
-      background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 10px;
+      text-decoration: none;
+      transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+    }
+
+    a.tag:hover {
+      color: var(--text);
+      border-color: var(--border-strong);
+      background: var(--surface);
+    }
+
+    .tag.ready {
+      background: var(--pastel-green-bg);
+      color: var(--pastel-green-fg);
+      border-color: transparent;
+    }
+
+    .tag.err {
+      background: var(--pastel-red-bg);
+      color: var(--pastel-red-fg);
+      border-color: transparent;
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: currentColor;
+    }
+
+    .shell {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 28px 28px 64px;
+      display: grid;
+      grid-template-columns: 276px minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    @media (max-width: 860px) {
+      .topbar { padding: 14px 18px; }
+      .shell {
+        grid-template-columns: 1fr;
+        padding: 18px 18px 48px;
+      }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
       overflow: hidden;
     }
-    .card-header {
+
+    .panel-head {
       padding: 10px 14px;
       border-bottom: 1px solid var(--border);
-      background: var(--panel-alt);
-      font-size: 12px;
+      background: var(--surface-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .panel-label {
+      font-size: 11px;
       font-weight: 600;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.06em;
       color: var(--muted);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
     }
-    .sidebar { display: flex; flex-direction: column; gap: 16px; }
-    .schema-list, .preset-list {
+
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .preset-stack {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .preset-btn {
+      width: 100%;
+      text-align: left;
+      padding: 9px 11px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface);
+      cursor: pointer;
+      transition: background-color 150ms ease, border-color 150ms ease, transform 120ms var(--ease-out);
+    }
+
+    .preset-btn:hover {
+      background: var(--surface-muted);
+      border-color: var(--border-strong);
+    }
+
+    .preset-btn:active {
+      transform: scale(0.98);
+    }
+
+    .preset-title {
+      display: block;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+      line-height: 1.35;
+    }
+
+    .preset-sub {
+      display: block;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .schema-stack {
       padding: 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
     }
-    .schema-item {
-      padding: 8px 10px;
+
+    .schema-card {
+      padding: 9px 11px;
       border: 1px solid var(--border);
       border-radius: 6px;
       background: var(--bg);
       font-family: var(--mono);
       font-size: 12px;
     }
-    .schema-name {
-      color: var(--accent);
-      font-weight: 600;
-      display: flex;
-      justify-content: space-between;
-    }
-    .schema-cols { color: var(--muted); margin-top: 4px; word-break: break-word; }
 
-    button {
-      font-family: var(--sans);
-      cursor: pointer;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background: var(--panel-alt);
-      color: var(--text);
-      padding: 8px 12px;
-      font-size: 13px;
-      transition: border-color 0.15s, background 0.15s;
-    }
-    button:hover { border-color: var(--accent); }
-    .preset-btn {
-      text-align: left;
-      font-size: 12px;
-      padding: 8px 10px;
-      background: var(--bg);
-    }
-    .preset-btn strong { display: block; color: var(--text); margin-bottom: 2px; }
-    .preset-btn span { color: var(--muted); font-family: var(--mono); font-size: 11px; }
-
-    .workspace { display: flex; flex-direction: column; gap: 16px; }
-    textarea {
-      width: 100%;
-      min-height: 130px;
-      background: var(--bg);
-      color: var(--text);
-      border: none;
-      padding: 14px;
-      font-family: var(--mono);
-      font-size: 13.5px;
-      resize: vertical;
-      outline: none;
-    }
-    .editor-bar {
-      padding: 10px 14px;
-      border-top: 1px solid var(--border);
+    .schema-top {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .schema-pages {
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--muted);
+    }
+
+    .schema-cols {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--muted);
+      word-break: break-word;
+    }
+
+    .workspace {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-width: 0;
+    }
+
+    .editor-area {
+      width: 100%;
+      min-height: 136px;
+      border: none;
+      background: var(--surface);
+      color: var(--text);
+      padding: 16px;
+      font-family: var(--mono);
+      font-size: 13.5px;
+      line-height: 1.6;
+      resize: vertical;
+      outline: none;
+      display: block;
+    }
+
+    .editor-foot {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
       flex-wrap: wrap;
     }
-    .hint { font-size: 12px; color: var(--muted); }
-    .btn-primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #0c0e12;
-      font-weight: 600;
-    }
-    .btn-primary:hover { opacity: 0.92; }
-    .btn-danger { color: var(--red); }
 
-    .output-body { padding: 14px; overflow-x: auto; }
-    .meta-bar {
+    .shortcut {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    kbd {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 1px 6px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--text-secondary);
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 14px;
+      border-radius: 6px;
+      border: 1px solid #111111;
+      background: #111111;
+      color: #FFFFFF;
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 150ms ease, transform 120ms var(--ease-out);
+    }
+
+    .btn-primary:hover { background: #333333; }
+    .btn-primary:active { transform: scale(0.98); }
+
+    .btn-ghost {
+      padding: 3px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 11px;
+      cursor: pointer;
+      transition: color 150ms ease, border-color 150ms ease, transform 120ms var(--ease-out);
+    }
+
+    .btn-ghost:hover {
+      color: var(--pastel-red-fg);
+      border-color: #E5B9B8;
+    }
+    .btn-ghost:active { transform: scale(0.98); }
+
+    .result-body {
+      padding: 16px;
+      overflow-x: auto;
+    }
+
+    .meta-row {
       display: flex;
       align-items: center;
       gap: 10px;
       flex-wrap: wrap;
       margin-bottom: 12px;
-      font-size: 12px;
       font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
     }
-    .badge {
-      padding: 3px 8px;
-      border-radius: 5px;
-      font-weight: 600;
+
+    .plan-badge {
+      padding: 2px 9px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
     }
-    .badge-index { background: var(--green-soft); color: var(--green); }
-    .badge-join { background: var(--blue-soft); color: var(--blue); }
-    .badge-seq { background: var(--accent-soft); color: var(--accent); }
-    .badge-err { background: var(--red-soft); color: var(--red); }
+
+    .plan-index { background: var(--pastel-green-bg); color: var(--pastel-green-fg); }
+    .plan-join { background: var(--pastel-blue-bg); color: var(--pastel-blue-fg); }
+    .plan-seq { background: var(--pastel-yellow-bg); color: var(--pastel-yellow-fg); }
+    .plan-err { background: var(--pastel-red-bg); color: var(--pastel-red-fg); }
 
     table {
       width: 100%;
@@ -225,51 +375,69 @@
       font-family: var(--mono);
       font-size: 13px;
     }
+
     th, td {
       text-align: left;
-      padding: 8px 12px;
+      padding: 9px 12px;
       border-bottom: 1px solid var(--border);
+      white-space: nowrap;
     }
+
     th {
-      color: var(--muted);
+      font-size: 11px;
       font-weight: 600;
-      background: var(--panel-alt);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      background: var(--surface-muted);
     }
-    tr:hover td { background: rgba(255, 255, 255, 0.02); }
-    .msg-box {
+
+    tbody tr:hover td { background: var(--surface-muted); }
+
+    .notice {
       font-family: var(--mono);
       font-size: 13px;
-      padding: 10px 12px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
       border-radius: 6px;
       background: var(--bg);
-      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      white-space: pre-wrap;
+    }
+
+    .empty-state {
+      font-size: 13px;
+      color: var(--muted);
+      padding: 8px 2px;
     }
   </style>
 </head>
 <body>
-  <header>
+  <header class="topbar">
     <div class="brand">
-      <div class="logo">Fe</div>
-      <div>
-        <h1>FerrumDB SQL Playground</h1>
-        <div class="subtitle">Custom Rust SQL Engine (4 KB Slotted Pages · Buffer Pool · B+Tree · Hash Join) running in WebAssembly</div>
-      </div>
+      <h1 class="brand-title">FerrumDB</h1>
+      <span class="brand-sub">Custom Rust SQL Engine (4 KB Slotted Pages, Buffer Pool, B+Tree, Hash Join) in WebAssembly</span>
     </div>
-    <div class="header-links">
-      <span id="status-pill" class="pill">Loading WASM…</span>
-      <a class="pill" href="https://github.com/tysanhyper/FerrumDB-CUSTOM-SQL" target="_blank" rel="noreferrer">GitHub Repo ↗</a>
+    <div class="topbar-meta">
+      <span id="status-pill" class="tag"><span class="dot"></span>Loading WASM</span>
+      <a class="tag" href="https://github.com/tysanhyper/FerrumDB-CUSTOM-SQL" target="_blank" rel="noreferrer">
+        GitHub
+        <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <path d="M3.5 8.5L8.5 3.5M8.5 3.5H4.5M8.5 3.5V7.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </a>
     </div>
   </header>
 
-  <main>
+  <main class="shell">
     <aside class="sidebar">
-      <div class="card">
-        <div class="card-header">
-          <span>Demo Scenarios</span>
-          <button id="reset-btn" class="btn-danger" style="padding:2px 8px;font-size:11px;">Reset DB</button>
+      <section class="panel">
+        <div class="panel-head">
+          <span class="panel-label">Queries</span>
+          <button id="reset-btn" class="btn-ghost" type="button">Reset</button>
         </div>
-        <div class="preset-list">
-          <button class="preset-btn" data-sql="CREATE TABLE users (id INT PRIMARY KEY, name TEXT, active BOOL);
+        <div class="preset-stack">
+          <button class="preset-btn" type="button" data-sql="CREATE TABLE users (id INT PRIMARY KEY, name TEXT, active BOOL);
 CREATE TABLE orders (oid INT PRIMARY KEY, user_id INT, amount INT);
 INSERT INTO users VALUES (1, 'Alice', true);
 INSERT INTO users VALUES (2, 'Bob', false);
@@ -277,53 +445,66 @@ INSERT INTO users VALUES (3, 'Charlie', true);
 INSERT INTO orders VALUES (100, 1, 50);
 INSERT INTO orders VALUES (101, 1, 120);
 INSERT INTO orders VALUES (102, 3, 75);">
-            <strong>1. Seed Demo Tables</strong>
-            <span>CREATE + INSERT users &amp; orders</span>
+            <span class="preset-title">1. Seed Demo Tables</span>
+            <span class="preset-sub">CREATE + INSERT users &amp; orders</span>
           </button>
-          <button class="preset-btn" data-sql="SELECT * FROM users WHERE id = 2;">
-            <strong>2. B+Tree IndexScan</strong>
-            <span>O(log N) PRIMARY KEY lookup</span>
+          <button class="preset-btn" type="button" data-sql="SHOW TABLES;">
+            <span class="preset-title">2. Show Tables</span>
+            <span class="preset-sub">SHOW TABLES; (Catalog lookup)</span>
           </button>
-          <button class="preset-btn" data-sql="SELECT name FROM users WHERE active = true AND (id = 1 OR id = 3);">
-            <strong>3. SeqScan + AND/OR</strong>
-            <span>Compound boolean filter</span>
+          <button class="preset-btn" type="button" data-sql="SELECT * FROM users WHERE id = 2;">
+            <span class="preset-title">3. B+Tree IndexScan</span>
+            <span class="preset-sub">O(log N) PRIMARY KEY lookup</span>
           </button>
-          <button class="preset-btn" data-sql="SELECT users.name, orders.amount FROM users INNER JOIN orders ON users.id = orders.user_id ORDER BY orders.amount DESC;">
-            <strong>4. O(N+M) Hash Join</strong>
-            <span>INNER JOIN + ORDER BY</span>
+          <button class="preset-btn" type="button" data-sql="SELECT name FROM users WHERE active = true AND (id = 1 OR id = 3);">
+            <span class="preset-title">4. SeqScan + AND/OR</span>
+            <span class="preset-sub">Compound boolean filter</span>
           </button>
-          <button class="preset-btn" id="bench-btn">
-            <strong>5. Live 2,000-Row Benchmark</strong>
-            <span>Compare SeqScan vs B+Tree IndexScan</span>
+          <button class="preset-btn" type="button" data-sql="SELECT users.name, orders.amount FROM users INNER JOIN orders ON users.id = orders.user_id ORDER BY orders.amount DESC;">
+            <span class="preset-title">5. Hash Join</span>
+            <span class="preset-sub">O(N+M) INNER JOIN + ORDER BY</span>
+          </button>
+          <button class="preset-btn" type="button" id="bench-btn">
+            <span class="preset-title">6. 2,000-Row Benchmark</span>
+            <span class="preset-sub">Compare SeqScan vs IndexScan</span>
           </button>
         </div>
-      </div>
+      </section>
 
-      <div class="card">
-        <div class="card-header"><span>Catalog Schema</span></div>
-        <div id="schema-list" class="schema-list">
-          <div class="hint">No tables yet. Click "1. Seed Demo Tables" to start.</div>
+      <section class="panel">
+        <div class="panel-head">
+          <span class="panel-label">Catalog Schema</span>
         </div>
-      </div>
+        <div id="schema-list" class="schema-stack">
+          <div class="empty-state">No tables yet. Run "1. Seed Demo Tables" to initialize the catalog.</div>
+        </div>
+      </section>
     </aside>
 
     <section class="workspace">
-      <div class="card">
-        <div class="card-header">
-          <span>SQL Query Editor</span>
-          <span class="hint">Separate multiple statements with ;</span>
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-label">SQL Editor</span>
+          <span class="panel-label" style="font-weight:400;text-transform:none;letter-spacing:0;">Separate statements with ;</span>
         </div>
-        <textarea id="sql-input" spellcheck="false">SELECT * FROM users WHERE id = 2;</textarea>
-        <div class="editor-bar">
-          <span class="hint">Shortcut: Ctrl + Enter (or Cmd + Enter)</span>
-          <button id="run-btn" class="btn-primary">Run SQL ▶</button>
+        <textarea id="sql-input" spellcheck="false" aria-label="SQL Query Editor">SELECT * FROM users WHERE id = 2;</textarea>
+        <div class="editor-foot">
+          <span class="shortcut"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> to execute</span>
+          <button id="run-btn" class="btn-primary" type="button">
+            Run Query
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M3 2.5L9.5 6L3 9.5V2.5Z" fill="currentColor"/>
+            </svg>
+          </button>
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-header"><span>Query Result</span></div>
-        <div id="output" class="output-body">
-          <div class="hint">Run a SQL query above to see results, execution plan, and latency.</div>
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-label">Result</span>
+        </div>
+        <div id="output" class="result-body">
+          <div class="empty-state">Waiting for WebAssembly module to initialize.</div>
         </div>
       </div>
     </section>
@@ -356,12 +537,15 @@ INSERT INTO orders VALUES (102, 3, 75);">
       const tables = JSON.parse(readWasmString(ptr));
       const el = document.getElementById("schema-list");
       if (!tables.length) {
-        el.innerHTML = '<div class="hint">No tables yet. Click "1. Seed Demo Tables" to start.</div>';
+        el.innerHTML = '<div class="empty-state">No tables yet. Run "1. Seed Demo Tables" to initialize the catalog.</div>';
         return;
       }
       el.innerHTML = tables.map(t => `
-        <div class="schema-item">
-          <div class="schema-name"><span>${escapeHtml(t.name)}</span><span>${t.pages}p</span></div>
+        <div class="schema-card">
+          <div class="schema-top">
+            <span>${escapeHtml(t.name)}</span>
+            <span class="schema-pages">${t.pages} page${t.pages === 1 ? "" : "s"}</span>
+          </div>
           <div class="schema-cols">${escapeHtml(t.columns)}</div>
         </div>
       `).join("");
@@ -388,7 +572,7 @@ INSERT INTO orders VALUES (102, 3, 75);">
           refreshSchema();
           return;
         }
-        if (saveToHistory && !/^\s*SELECT\b/i.test(stmt)) {
+        if (saveToHistory && !/^\s*(SELECT|SHOW)\b/i.test(stmt)) {
           const hist = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
           hist.push(stmt);
           localStorage.setItem(STORAGE_KEY, JSON.stringify(hist));
@@ -407,41 +591,45 @@ INSERT INTO orders VALUES (102, 3, 75);">
 
     function renderRows(res, ms) {
       const badgeClass = res.plan.includes("IndexScan")
-        ? "badge-index"
+        ? "plan-index"
         : res.plan.includes("HashJoin")
-          ? "badge-join"
-          : "badge-seq";
+          ? "plan-join"
+          : "plan-seq";
       const header = res.columns.map(c => `<th>${escapeHtml(c)}</th>`).join("");
       const body = res.rows.map(r =>
         `<tr>${r.map(v => `<td>${escapeHtml(String(v))}</td>`).join("")}</tr>`
       ).join("");
+
       document.getElementById("output").innerHTML = `
-        <div class="meta-bar">
-          <span class="badge ${badgeClass}">${escapeHtml(res.plan)}</span>
-          <span>${res.rows.length} row(s)</span>
+        <div class="meta-row">
+          <span class="plan-badge ${badgeClass}">${escapeHtml(res.plan)}</span>
+          <span>${res.rows.length} row${res.rows.length === 1 ? "" : "s"}</span>
           <span>${ms.toFixed(2)} ms</span>
         </div>
-        <table><thead><tr>${header}</tr></thead><tbody>${body || '<tr><td colspan="99" class="hint">(0 rows)</td></tr>'}</tbody></table>
+        <table>
+          <thead><tr>${header}</tr></thead>
+          <tbody>${body || '<tr><td colspan="99" class="empty-state">Query returned 0 rows.</td></tr>'}</tbody>
+        </table>
       `;
     }
 
     function renderMessage(msg, ms) {
       document.getElementById("output").innerHTML = `
-        <div class="meta-bar">
-          <span class="badge badge-index">OK</span>
+        <div class="meta-row">
+          <span class="plan-badge plan-index">OK</span>
           <span>${ms.toFixed(2)} ms</span>
         </div>
-        <div class="msg-box">${escapeHtml(msg).replace(/\n/g, "<br>")}</div>
+        <div class="notice">${escapeHtml(msg)}</div>
       `;
     }
 
     function renderError(err, ms) {
       document.getElementById("output").innerHTML = `
-        <div class="meta-bar">
-          <span class="badge badge-err">ERROR</span>
+        <div class="meta-row">
+          <span class="plan-badge plan-err">Error</span>
           <span>${ms.toFixed(2)} ms</span>
         </div>
-        <div class="msg-box" style="color:var(--red)">${escapeHtml(err)}</div>
+        <div class="notice" style="color:var(--pastel-red-fg);border-color:#F3C6C7;">${escapeHtml(err)}</div>
       `;
     }
 
@@ -460,8 +648,11 @@ INSERT INTO orders VALUES (102, 3, 75);">
       refreshSchema();
 
       const pill = document.getElementById("status-pill");
-      pill.textContent = "WASM Ready";
+      pill.innerHTML = '<span class="dot"></span>WASM Ready';
       pill.classList.add("ready");
+
+      document.getElementById("output").innerHTML =
+        '<div class="empty-state">Engine ready. Pick a query on the left or write SQL above.</div>';
     }
 
     document.getElementById("run-btn").addEventListener("click", () => {
@@ -505,11 +696,11 @@ INSERT INTO orders VALUES (102, 3, 75);">
       const speedup = (seqMs / Math.max(idxMs, 0.001)).toFixed(1);
       refreshSchema();
       renderMessage(
-        `2,000-Row In-Browser WASM Benchmark:\n` +
-        `• Bulk Insert (with B+Tree): ${insMs.toFixed(1)} ms\n` +
-        `• ${seqRes.plan} (WHERE score = 1950): ${seqMs.toFixed(3)} ms\n` +
-        `• ${idxRes.plan} (WHERE id = 1950): ${idxMs.toFixed(3)} ms\n` +
-        `• Speedup: ${speedup}x faster with B+Tree IndexScan`,
+        `2,000-Row In-Browser WASM Benchmark\n` +
+        `Bulk Insert (B+Tree indexed): ${insMs.toFixed(1)} ms\n` +
+        `${seqRes.plan} (WHERE score = 1950): ${seqMs.toFixed(3)} ms\n` +
+        `${idxRes.plan} (WHERE id = 1950): ${idxMs.toFixed(3)} ms\n` +
+        `Speedup: ${speedup}x faster with B+Tree IndexScan`,
         insMs + seqMs + idxMs
       );
     });
@@ -522,7 +713,12 @@ INSERT INTO orders VALUES (102, 3, 75);">
       renderMessage("Database reset to empty state.", 0.1);
     });
 
-    init().catch(err => renderError("Failed to load WASM: " + err, 0));
+    init().catch(err => {
+      const pill = document.getElementById("status-pill");
+      pill.innerHTML = '<span class="dot"></span>WASM Error';
+      pill.classList.add("err");
+      renderError("Failed to load WASM: " + err, 0);
+    });
   </script>
 </body>
 </html>

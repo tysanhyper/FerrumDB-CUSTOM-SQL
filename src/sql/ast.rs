@@ -87,4 +87,5 @@ pub enum Statement {
     Begin,
     Commit,
     Rollback,
+    ShowTables,
 }

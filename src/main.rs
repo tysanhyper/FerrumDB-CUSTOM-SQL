@@ -98,6 +98,8 @@ fn print_help() {
     println!("  SELECT <*|cols> FROM <name> [WHERE <col> <op> <val>] [ORDER BY <col> [ASC|DESC]] [LIMIT <n>];");
     println!("  UPDATE <name> SET <col> = <val> [WHERE <col> <op> <val>];");
     println!("  DELETE FROM <name> [WHERE <col> <op> <val>];");
+    println!("  SHOW TABLES;");
+    println!("  BEGIN; | COMMIT; | ROLLBACK;");
 }
 
 fn print_tables(tables: Vec<&TableSchema>) {
